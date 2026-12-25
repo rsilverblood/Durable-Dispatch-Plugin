@@ -2,11 +2,11 @@
 
 # Durable Dispatch
 
-**A Claude plugin that keeps multi-step work safe when a session stops early.**
+**Keeps multi-step work safe when a Claude session stops early.**
 
 A Claude session can stop at a usage limit, a closed app, or a restart. Without a record, the next session starts from zero, or it continues from half-changed files. With Durable Dispatch, the next session sees what is done, what is left, and which approaches failed. Larger changes go in as one sealed piece, with a backup and a rollback.
 
-> **Pre-release.** Version 2.0.0-test.5. The author tested it on one Windows computer. No other person has used it yet. Read "Limits" before you install it.
+Version 2.0.0. This is the first public release. The author tested it on one Windows computer, and no other person has used it yet. Read "Limits" before you install it.
 
 > **Before you use it: some features use a lot more of your plan.** Long runs and parallel agents can raise your usage dramatically. Use them selectively, for work that needs them. This plugin does not suit every project or every chat: for a quick question or a small one-time change, you may not need it.
 
@@ -23,7 +23,7 @@ A Claude session can stop at a usage limit, a closed app, or a restart. Without 
 
 - The Claude desktop app on Windows. macOS is not supported.
 - A folder named `Durable-Dispatch` in your home folder, connected to your chats.
-- No other software.
+- No other software, and no account other than your Claude account.
 
 ## Install
 
@@ -32,11 +32,10 @@ A Claude session can stop at a usage limit, a closed app, or a restart. Without 
 3. Create an empty folder named `Durable-Dispatch` in your home folder. In the desktop app, connect it to your chat together with your project folder (the **+** menu, then **Add folder**).
 4. Say: `Set up Durable Dispatch on my computer.`
 
-In Claude Code:
+In Claude Code (2.1.275 or later), this line does step 1:
 
 ```
-/plugin marketplace add rsilverblood/Durable-Dispatch-Plugin
-/plugin install durable-dispatch@durable-dispatch
+/plugin install durable-dispatch --marketplace rsilverblood/Durable-Dispatch-Plugin
 ```
 
 If your plan includes Fable, also say: `Set my plan to max5` (or max20, ultra, team-premium, enterprise-premium). With no plan set, Claude never uses Fable and never asks about it.
@@ -69,15 +68,23 @@ The file `Durable-Dispatch/PREFERENCES.md` holds 29 settings, each with its help
 | `linked_apply` | ask | Claude asks before a cloud chat changes your project files |
 | `real_world_results` | off | Keeps a local record of when the plugin helped or missed |
 
-The full list is in the [user guide](plugin/README.md).
+The full list is in the [user guide](plugin/GUIDE.md).
 
-## What it stores, and where
+## What it runs
+
+- **One bash script, `ddctl`.** Claude installs it into `Durable-Dispatch/bin` and calls it to record steps, save backups, and apply or undo a change. It makes no network connection.
+- **One hook (experimental).** Before Claude runs a shell command, the hook checks for one thing: a forced claim of a job. It blocks only that command, because it would take work from a chat that may still run. It stores nothing and sends nothing.
+- **One worker agent (experimental).** Claude starts it only for a job of a larger plan, inside your limits.
+- **One scheduled task, only for a long run that you ask for.** It fires each hour on your Claude account. Claude deletes it when the run ends.
+
+## Privacy: what it stores, and where
 
 - Everything is in the folder `Durable-Dispatch` on your computer: the text of your tasks in one line each, the next steps, a log, the settings, the restore points and the jobs. Jobs and restore points hold copies of your project files.
-- The helper script makes no network connection.
-- Claude reads these records during your chats, as it reads your other files. A chat reads only the records of the project that you work in.
-- A long run creates one scheduled task on your Claude account. Claude deletes it when the run ends.
+- These are work records, so that a stopped task can go on. They are not a profile of you. The plugin does not read your chat history or the memory of Claude.
+- The plugin sends nothing to its author or to any other service. Claude reads the records during your chats, as it reads your other files. A chat reads only the records of the project that you work in.
 - To remove all of it, uninstall the plugin and delete the folder.
+
+The same text as a policy is in [PRIVACY.md](PRIVACY.md).
 
 ## Limits
 
@@ -97,13 +104,13 @@ The full list is in the [user guide](plugin/README.md).
 | `RUN_LIMIT` | The work reached its hours. Tell Claude to continue, or raise `max_prompt_hours` |
 | A setting has no effect | Say `Check my Durable Dispatch settings` |
 
-## How it is built
-
-The plugin is one skill with reference files, and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. An experimental hook and an experimental worker agent are included. The test suite has 1,374 checks. For 1,372 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
-
 ## Support
 
-Report a problem in **Issues**. The author does not promise an answer or an update.
+Report a problem in the [Issues](https://github.com/rsilverblood/Durable-Dispatch-Plugin/issues) of the repository. Do not put private files or keys into an issue. The author reads the issues and fixes confirmed problems within a reasonable time.
+
+## How it is built
+
+The plugin is one skill with reference files, and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. The test suite has 1,374 checks. For 1,372 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
 
 ## License
 

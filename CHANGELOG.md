@@ -2,6 +2,13 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.0.0 (2026-12-25, ddctl 1.21.0): the first public release
+
+- The plugin has a short `README.md` (the text of the plugin directory). The full user guide is now `GUIDE.md`. New: `PRIVACY.md`, which says what the plugin stores and where.
+- The hook that stops a forced claim now looks for a real call of the command. Before, it also stopped text that only named the command, for example a document about the plugin.
+- `plugin.json` names the home page and the repository.
+- The script did not change since 2.0.0-test.5.
+
 ## 2.0.0-test.5 (2026-12-25, ddctl 1.21.0): defaults for the Pro plan. Pre-release, and the first version on GitHub
 
 - New installs start in eco mode (no parallel workers), with a limit of 500,000 worker tokens for one chat, and with the record of real results off. An update keeps the values of your settings file.
@@ -33,7 +40,7 @@ The versions are those of the plugin. The helper script `ddctl` has its own vers
 
 ## 1.17.3 (2026-11-30): an open-source license
 
-- The first publication on GitHub.
+- Prepared for GitHub. This version was not published there.
 - The license is now the GNU General Public License, version 3 only (GPL-3.0-only), for each file. `NOTICE.md` holds 3 additional terms under section 7 of that license: the files that the plugin makes for you are yours under any terms, each copy keeps the line "Copyright (C) 2026 rsilverblood", and each changed version says that it is changed. Before, the Durable Dispatch License 1.0 permitted only the install and the use of the plugin as it is.
 - ddctl, the skills and the tests did not change (ddctl 1.17.1).
 

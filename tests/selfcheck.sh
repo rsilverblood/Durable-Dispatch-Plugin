@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Self-check: does the plugin agree with itself? The skills, the README and ddctl must name the same commands,
+# Self-check: does the plugin agree with itself? In the check names, "the README" is the user guide, GUIDE.md (since 2.0.0),
+# and "the listing" is README.md, the text of the plugin directory. The skills, the README and ddctl must name the same commands,
 # options, settings, defaults, versions and numbers. It only reads the plugin. It runs the example lines of the
 # texts with ddctl in a new temporary folder, and deletes that folder. Usage:
 #   bash selfcheck.sh [PLUGIN_DIR]     run the checks (exit 1 when one fails)
@@ -12,8 +13,8 @@ PROVE=0; if [ "${1:-}" = --prove ]; then PROVE=1; shift; fi
 P="${1:-}"; if [ -z "$P" ]; then if [ -d "$HERE/plugin" ]; then P="$HERE/plugin"; else P="$HERE/../plugin"; fi; fi; P="$(cd "$P" && pwd)" || exit 2
 S="$P/skills"; K="$S/durable-dispatch"; DD="$K/scripts/ddctl"; T="$HERE"
 CORE="$K/SKILL.md"; PROTO="$K/references/protocol.md"; DSK="$K/references/install.md"
-README="$P/README.md"; REFS="$(ls "$K"/references/*.md 2>/dev/null | tr '\n' ' ')"
-DOCS="$README $CORE $REFS $(ls "$P"/agents/*.md 2>/dev/null | tr '\n' ' ')"; APPF="$K/references/app-facts.md"
+README="$P/GUIDE.md"; LISTING="$P/README.md"; REFS="$(ls "$K"/references/*.md 2>/dev/null | tr '\n' ' ')"
+DOCS="$README $LISTING $CORE $REFS $(ls "$P"/agents/*.md 2>/dev/null | tr '\n' ' ')"; APPF="$K/references/app-facts.md"
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); echo "  ok   $1"; }
 bad(){ FAIL=$((FAIL+1)); echo "  FAIL $1${2:+: $2}"; }
@@ -116,6 +117,14 @@ checks(){
   miss="$(DD_ROOT="$x/Durable-Dispatch" bash "$DD" prefs --classes 2>/dev/null | { n=0; while read -r k v; do n=$((n+1)); grep -q "^| \`$k\` | .* | $v |\$" "$README" || echo "$k=$v"; done
       [ "$n" -eq "$(printf '%s\n' $keys | grep -c .)" ] || echo "prefs --classes gives $n lines"; })"; rm -rf -- "$x"
   none "the README gives the class of each setting as ddctl does" "$miss"
+  # Since 2.0.0 the plugin has a short README.md, which the plugin directory shows as the description of the plugin
+  same "the listing names the version of the plugin" "$(sed -n 's/^Version \([0-9][0-9A-Za-z.-]*[0-9A-Za-z]\)\. .*/\1/p' "$LISTING" | head -1)" "$(sed -n 's/.*"version": "\(.*\)".*/\1/p' "$P/.claude-plugin/plugin.json")"
+  miss="$(sed -n 's/^| `\([a-z_]*\)` | \([^|]*\) | .*/\1 | \2/p' "$LISTING" | while IFS= read -r x; do case "$x" in *_*|mode*) grep -q -F "| \`${x%% |*}\` | ${x#*| } |" "$README" || echo "$x";; esac; done
+      [ "$(grep -c '^| `[a-z_]*` | ' "$LISTING")" -ge 5 ] || echo "the listing has no settings table"; grep -q "holds $(printf '%s\n' $keys | grep -c .) settings" "$LISTING" || echo "the number of settings is wrong")"
+  none "the listing gives the number of settings and the defaults that the README gives" "$miss"
+  miss="$(for x in "hook" "agent" "ddctl" "scheduled task" "no network connection"; do grep -q -F "$x" "$LISTING" || echo "$x"; done
+      [ "$(sed '/^```/,/^```/d' "$LISTING" | wc -w)" -ge 40 ] || echo "fewer than 40 words"; [ -f "$P/LICENSE" ] || echo "no LICENSE")"
+  none "the listing says what the plugin runs, and the plugin has a license" "$miss"
 }
 
 if [ "$PROVE" = 0 ]; then echo "SELF-CHECK of $P"; checks; echo "RESULT: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]; exit; fi
@@ -124,38 +133,42 @@ if [ "$PROVE" = 0 ]; then echo "SELF-CHECK of $P"; checks; echo "RESULT: $PASS p
 DEFECTS="$(cat <<'DEFECTS_END'
 the install reference names the version of the script ~~ skills/durable-dispatch/references/install.md ~~ s/^- Version: `ddctl .*`$/- Version: `ddctl 0.0.1`/
 SKILL.md checks for the version of the script ~~ skills/durable-dispatch/SKILL.md ~~ s/does not print `ddctl [0-9.]*`/does not print `ddctl 0.0.1`/
-the README names the version of the script ~~ README.md ~~ s/helper script ddctl [0-9.]*[0-9]/helper script ddctl 0.0.1/
+the README names the version of the script ~~ GUIDE.md ~~ s/helper script ddctl [0-9.]*[0-9]/helper script ddctl 0.0.1/
 the help text of ddctl names its own version ~~ skills/durable-dispatch/scripts/ddctl ~~ s/^ddctl [0-9.]*: helper for/ddctl 0.0.1: helper for/
 the README names the version of the plugin ~~ .claude-plugin/plugin.json ~~ s/"version": "[^"]*"/"version": "0.0.1"/
 the hash in the install reference is the hash of the script ~~ skills/durable-dispatch/scripts/ddctl ~~ $s/$/ /
 the plugin holds one copy of the script ~~ skills/durable-dispatch/references/install.md ~~ $s/$/\nDDCTL_VERSION=0.0.1/
 the line count in the install reference is the line count of the script ~~ skills/durable-dispatch/references/install.md ~~ s/^- Size: [0-9]* lines/- Size: 7 lines/
 the install reference names the size of the script in KB once, and it is right ~~ skills/durable-dispatch/references/install.md ~~ s/it is too large (see "Size" above)/it is about 100 KB/
-each ddctl command that the skills and the README name is a command of ddctl ~~ README.md ~~ $s/$/ Run `ddctl frobnicate` now./
+each ddctl command that the skills and the README name is a command of ddctl ~~ GUIDE.md ~~ $s/$/ Run `ddctl frobnicate` now./
 each option that the skills and the README name is in ddctl or in a test script ~~ skills/durable-dispatch/SKILL.md ~~ $s/$/ Add `--no-such-option`./
-each setting of ddctl has a row in the README ~~ README.md ~~ /^| `stale_days` /d
+each setting of ddctl has a row in the README ~~ GUIDE.md ~~ /^| `stale_days` /d
 each setting of ddctl has a row in the protocol skill ~~ skills/durable-dispatch/references/preferences.md ~~ /^| `route_min_files` /d
-each setting in the tables of the README and the protocol skill is a setting of ddctl ~~ README.md ~~ s/^| `stale_days` /| `stale_weeks` /
-each default in the README is the default of ddctl ~~ README.md ~~ s/^| `stale_days` | 3 |/| `stale_days` | 5 |/
+each setting in the tables of the README and the protocol skill is a setting of ddctl ~~ GUIDE.md ~~ s/^| `stale_days` /| `stale_weeks` /
+each default in the README is the default of ddctl ~~ GUIDE.md ~~ s/^| `stale_days` | 3 |/| `stale_days` | 5 |/
 each kind of index line is in ddctl and in the table of the core skill ~~ skills/durable-dispatch/SKILL.md ~~ s/`PURGE_ASK`/`PURGE-ASK`/
 each line of ddctl monitor is in ddctl and has a row in the long-run reference ~~ skills/durable-dispatch/references/long-runs.md ~~ /^| `WATCHDOG_STALE` |/d
 each result event of ddctl has a row in the core skill ~~ skills/durable-dispatch/SKILL.md ~~ /^| `CORRECTION` |/d
 each exit code of ddctl is in the list of SKILL.md ~~ skills/durable-dispatch/SKILL.md ~~ s/, 7 a time limit is reached/, a time limit is reached/
 each part of SKILL.md that another text cites exists ~~ skills/durable-dispatch/SKILL.md ~~ s/^## Waits$/## Pauses/
 each section of protocol.md that another text cites exists ~~ skills/durable-dispatch/references/protocol.md ~~ s/^## 9\. /## 19. /
-each file that the skills and the README name exists ~~ README.md ~~ $s/$/ See `tests\/no-such-file.sh`./
+each file that the skills and the README name exists ~~ GUIDE.md ~~ $s/$/ See `tests\/no-such-file.sh`./
 each skill has the name of its folder ~~ skills/durable-dispatch/SKILL.md ~~ 2s/^name: .*/name: other-name/
-the README and the install reference give the same number of checks ~~ README.md ~~ s/# [0-9]* checks/# 5 checks/
-the README gives the number of broken copies in mutate.sh ~~ README.md ~~ s/# [0-9]* broken copies/# 5 broken copies/
+the README and the install reference give the same number of checks ~~ GUIDE.md ~~ s/# [0-9]* checks/# 5 checks/
+the README gives the number of broken copies in mutate.sh ~~ GUIDE.md ~~ s/# [0-9]* broken copies/# 5 broken copies/
 the install reference gives the number of broken copies in mutate.sh ~~ skills/durable-dispatch/references/install.md ~~ s/breaks [0-9]* copies/breaks 5 copies/
-the README gives the size of each skill ~~ README.md ~~ s/^\(| `references\/protocol.md` | .* | about \)[0-9]* KB/\1999 KB/
+the README gives the size of each skill ~~ GUIDE.md ~~ s/^\(| `references\/protocol.md` | .* | about \)[0-9]* KB/\1999 KB/
 ddctl uses no syntax that bash 3.2 lacks (a scan, not a run on bash 3.2) ~~ skills/durable-dispatch/scripts/ddctl ~~ $s/$/\nlower(){ echo "${1,,}"; }/
 ddctl uses no syntax that bash 3.2 lacks (a scan, not a run on bash 3.2) ~~ skills/durable-dispatch/scripts/ddctl ~~ $s/$/\nclock2(){ printf -v CLK '%(%s)T' -1; }/
-the skills and the README hold no contraction and no semicolon outside code ~~ README.md ~~ $s/$/ It doesn't matter./
-each ddctl example in the skills and the README runs without a usage error ~~ README.md ~~ $s/$/ Run `ddctl claim <id> <job>` now./
+the skills and the README hold no contraction and no semicolon outside code ~~ GUIDE.md ~~ $s/$/ It doesn't matter./
+each ddctl example in the skills and the README runs without a usage error ~~ GUIDE.md ~~ $s/$/ Run `ddctl claim <id> <job>` now./
 each skill file is at or below its size limit ~~ skills/durable-dispatch/references/cloud.md ~~ s/^/                                                                                                    /
 each tool of the app that the texts name is in the app facts file ~~ skills/durable-dispatch/SKILL.md ~~ $s/$/ Use `device_teleport` now./
-the README gives the class of each setting as ddctl does ~~ README.md ~~ s/^\(| `stale_days` | .* | \)signaled |$/\1enforced |/
+the README gives the class of each setting as ddctl does ~~ GUIDE.md ~~ s/^\(| `stale_days` | .* | \)signaled |$/\1enforced |/
+the listing names the version of the plugin ~~ README.md ~~ s/^Version [0-9][0-9.]*[0-9]\./Version 0.0.1./
+the listing gives the number of settings and the defaults that the README gives ~~ README.md ~~ s/^| `mode` | eco |/| `mode` | fast |/
+the listing gives the number of settings and the defaults that the README gives ~~ README.md ~~ s/holds [0-9]* settings/holds 7 settings/
+the listing says what the plugin runs, and the plugin has a license ~~ README.md ~~ s/no network connection/a network connection/
 DEFECTS_END
 )"
 W="$(mktemp -d "${TMPDIR:-/tmp}/ddself.XXXXXX")" || exit 2; trap 'rm -rf -- "$W"' EXIT

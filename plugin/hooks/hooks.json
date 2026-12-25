@@ -4,7 +4,7 @@
       {
         "matcher": "Bash|mcp__remote-devices__device_bash",
         "hooks": [
-          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}\"/hooks/no-forced-claim.sh" }
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/no-forced-claim.sh\"" }
         ]
       }
     ]

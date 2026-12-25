@@ -1,0 +1,170 @@
+# Durable Dispatch: user guide
+
+Durable Dispatch keeps work on your computer safe when a Claude session stops early. A session can stop at a usage limit, a closed app, or a restart. With this plugin, the next session can see what was done, what is left, and how to continue.
+
+Plugin version 2.0.0, with the helper script ddctl 1.21.0. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. macOS is not supported.
+
+> **Before you use it: some features use a lot more of your plan.** Long runs and parallel agents can raise your usage dramatically. Use them selectively, for work that needs them. This plugin does not suit every project or every chat: for a quick question or a small one-time change, you may not need it.
+
+## What it does
+
+- **Sizes each task, and starts only when it pays.** A question costs almost nothing. Small work (at most 10 tool calls and 5 files, by Claude's estimate) runs with no records at all: in 12 trials the records cost 7,000 to 11,000 tokens for a small edit. Larger work becomes one or more jobs. A job is one change with one purpose, kept in its own folder with a seal (see "Seals each change"). The plugin also starts for a resume or a handoff, for the words "full protocol", and when a chat with a cloud workspace sends files to your computer. Such a chat also starts the plugin for each change of your files while `linked_apply` is not `auto`. You set the two cutoffs with `route_min_tool_calls` and `route_min_files`. With `route: always`, small work gets a task record and a restore point (a copy of the files before the change), as before 1.13.0.
+- **Records each step.** Each task has a "next step" line that a new session can start from, and a list of approaches that failed.
+- **Seals each change.** A job holds the full new files, their fingerprints, and a completion code. A damaged or half-made job cannot pass.
+- **Applies with backups.** The helper script checks that your files did not change in the meantime, saves a backup, copies the new files, and can roll the change back. To undo an applied job, ask Claude to roll it back.
+- **Is not a memory.** A chat reads only the records of the project that you name or work in. When you ask what is open and name no project, it lists only project names, and asks you which one. A thing that each chat must know belongs in your instructions to Claude in the app settings (setup step 2). The file `PREFERENCES.md` of this plugin holds only the settings of the plugin.
+- **Keeps tests honest.** Claude does not delete, skip or weaken a failing test to make the tests pass. The helper script enforces one part of this rule: it refuses a job that deletes a test file without your yes, one file at a time. It names each changed test file for the review. It cannot see a test that is weakened inside a file (see "Limits that you must know"). Each new or changed test must be shown to fail without the change and to pass with it. Each test must measure what its name says, at the place where a failure would show, and protect a goal of your project. A test of a safety guard attacks only stand-ins in its own temporary folder, so a failure cannot harm real files.
+- **Keeps the task list true.** At the end of each reply, Claude reads the task list (the Progress list in the app). It marks a task done only when the work is done and checked, keeps open work open, and removes tasks that are no longer needed.
+- **Stops before a restart can hurt.** Claude's cloud workspace is a temporary computer at Anthropic, and it can restart. An agent is a Claude session that does a part of the work there. An agent stops at two time limits that you set (`agent_max_running_timeout` and `agent_max_idle_timeout`). It saves a handoff package into the Durable-Dispatch folder: the next step, what the work waits for, and the files so far. A new agent continues: at once, or when the things that it waits for are ready. `ddctl step` records a step and checks the time limits in one call. `ddctl checkpoint` records each save before a long wait, and the script prints `CHECKPOINT_DUE` when an agent comes back from a long wait with no save.
+- **Can keep a record of real results (off by default).** With `real_world_results: on`, the folder `Durable-Dispatch/real-world-results` gets one file for each chat, named by the chat id. Each entry is one time that the plugin helped (for example, a restart of the cloud workspace with no work lost), or one time that it missed. The entries say what happened, never what the task was. They are for you, to see whether the plugin works as intended. A chat may read them, those of other chats included, but only to measure how well the plugin works in real chats, never as a memory of your tasks. Each read goes through the helper script, needs a stated purpose, and is written into `real-world-results/READS.log`, so you can see who read what and why. No entry is changed later: a wrong entry gets a correction entry. A correction can name the wrong entry, in its own chat or in another one, with its right event or its right yes, no or unknown answer. The summary then counts the entry as corrected, and the wrong entry stays as it is. The helper script also records evidence by itself, at the moment that an event happens: a job that one chat made and another chat applied, work that went on after a stop or after a restart of the cloud workspace, a half apply that it repaired, a restore, a damaged file that it caught, and each step that it refused. These lines are in `real-world-results/AUTO.log`. They hold codes and counts only (the project id, the job name, the session name, minutes, a number of files), never task text. For the rarer events, the script asks the chat for one entry that says if the records were necessary: yes, no or unknown. `ddctl results --summary` gives the counts, with one `VALUE:` line (helped, refused, missed) and one `NEEDED:` line. Two more lines split the missed saves: `MISSED_SAVES:` says how many had a restart of the cloud workspace in the same minute (work was at risk) and how many came in a wait that the session declared, and `MISSED_SAVE_MINUTES:` gives the length of the gaps. `ddctl results --show` prints the entries, then the lines of `AUTO.log`. Two settings give you control: `real_world_results` turns the record off, and `results_reading` can make each read need your yes, or stop reads.
+- **Keeps your settings yours.** You can edit the settings file by hand. When you ask Claude to change a setting, it uses `ddctl prefs set`, which refuses a value that is not an option, keeps your comments, and writes each change into `PREFERENCES-LOG.md`. `ddctl prefs --check` also tells you when two settings work against each other.
+- **Runs long work on by itself, within your limit.** `max_prompt_hours` (default 4, whole hours from 1 to 168) is the longest time that the work of one prompt runs. A prompt can always ask for fewer hours. It can ask for more only when `enable_user_prompt_to_override_max_prompt_hours` is on (the default). When you ask for work that runs on by itself ("run this for 3 days"), Claude starts a continuous run: one scheduled task on your account fires each hour and continues the work when its agent stopped, and `ddctl monitor` checks the run in the shell on your computer. At the limit, Claude saves, pauses the task, deletes the scheduled task and tells you.
+- **Saves work that is only in the cloud.** Some work has no project folder on your computer, for example a long report that Claude builds and sends in the chat. For such work, Claude saves a checkpoint into `Durable-Dispatch/checkpoints` before each long wait.
+- **Stays in its folder.** The plugin writes its own records only inside the folder `Durable-Dispatch` in your home folder. It changes project files only when it applies a job or does short work, at checked paths.
+
+## What is in the plugin
+
+| Part | Loaded when | Size |
+|---|---|---|
+| `durable-dispatch` | A task changes files in a connected folder, spans chats, or sends a file to the computer, or you ask what is open. | about 15 KB |
+| `references/protocol.md` | A task needs sealed jobs. | about 17 KB |
+| The other reference files | Only when `SKILL.md` names them for the step at hand. | 2 to 14 KB each |
+
+The plugin is one skill. Its reference files are one level below `SKILL.md`, and `SKILL.md` names each of them with the case for reading it. The helper script is `skills/durable-dispatch/scripts/ddctl`.
+
+The plugin has no connectors. Two parts are experimental: the hook `hooks/no-forced-claim.sh` stops Claude from running a forced claim, and the agent `dd-worker` does one job from its ticket. Claude Code loads them, and so does a chat of the Claude app that has a cloud workspace (seen on 2026-12-25). Other kinds of chat can ignore them. The rules of the skill and the script do not depend on them.
+
+## Setup
+
+1. Install the plugin. `README.md` has the steps.
+2. Add this line to your instructions to Claude (in the Claude app: Settings, then "Instructions for Claude"), so that each session starts with the entry skill: `Use the durable-dispatch skill at the start of every session.`
+3. Create an empty folder named `Durable-Dispatch` in your home folder (on Windows: `C:\Users\<your name>`). Connect it to your chats together with your project folders: in the Claude desktop app, open the + menu of the chat and choose "Add folder".
+4. In the first chat, say: `Set up Durable Dispatch on my computer.` Claude installs the helper script into `Durable-Dispatch/bin` and writes a preferences file.
+
+If you used the four separate Durable Dispatch skills before this plugin, remove them after you install the plugin. Two copies of the entry skill can give two different answers.
+
+## How you use it
+
+You work as usual. These phrases have a fixed meaning:
+
+| You say | Claude does |
+|---|---|
+| `resume the handoff` | Continues the jobs of a project that wait: work that another chat prepared or started |
+| `resume the prompt` | Continues a task that stopped before it finished: the work of one of your requests |
+| `what was in progress?` | Reports open work and changes nothing |
+| `full protocol` | Uses sealed jobs for this task, also for small work |
+| `no protocol` | Uses none of this for this task |
+
+## Preferences
+
+The file `Durable-Dispatch/PREFERENCES.md` on your computer holds one line for each setting. Change the value after the colon. The file explains itself:
+
+- A header at the top says how to edit the file.
+- Above each setting, help lines (they start with `##`) say what the setting does, the options and what each one means, the unit of each number, the default and an example. The script writes these lines again at each update.
+- Your own comments start with one `#`. Put them anywhere, also after a value (`mode: fast   # for this week`). The script never changes them.
+- You do not type `ddctl` commands: Claude runs them. To run one by hand, use a bash shell (on Windows: Git Bash or WSL) and write `bash Durable-Dispatch/bin/ddctl` before the command name.
+- `ddctl prefs` shows the value in use for each setting. `ddctl prefs --check` names each line that the script cannot read, and each pair of settings that work against each other. Claude tells you when the file has such a line.
+- `ddctl prefs --classes` says for each setting if the script enforces it or signals it. The column "Class" below gives the same: `enforced` means that the script refuses or changes an action by the value, and `signaled` means that the script prints a line or a number from it and Claude must obey. Since 1.15.0 no setting is only text in a skill.
+- `ddctl prefs set <name> <value>` changes one setting. It refuses a value that is not an option, keeps your comments, and records the change in `PREFERENCES-LOG.md`.
+
+| Preference | Default | What it does | Class |
+|---|---|---|---|
+| `plan` | unknown | Your Claude plan: pro, max5, max20, ultra, team-standard, team-premium, enterprise-standard, enterprise-premium or unknown. It decides if Claude can use Fable, the most costly model. With unknown, Claude works as on pro, so write your plan here if it includes Fable. | signaled |
+| `fable` | ask | never, ask or auto: use of the Fable model, the most costly one. On a plan that does not include Fable, or with plan unknown, Claude uses Opus and never asks | signaled |
+| `opus_effort` | auto | auto, medium, high, xhigh or max: how hard a worker on the Opus model thinks. auto is medium for complex work, and high for security work and the hardest work. xhigh is Extra in the app. More effort uses more of your limit | signaled |
+| `mode` | eco | eco (no parallel workers), normal (up to 4), fast (up to 8), or auto: auto picks one of the three for each task. A parallel worker is one more Claude session that does a part of a task at the same time. Each worker uses your usage | signaled |
+| `max_workers` | 4 | Your limit for parallel workers in one chat session. When a mode wants more workers than this number, this number wins. The number is a ceiling: Claude uses only the workers that pay off, and a worker waits at most `agent_max_idle_timeout` for its next job. Each chat session has this limit for itself: the workers of other chats do not count | signaled |
+| `worker_token_limit` | 500000 | Tokens, or none. A small worker job uses about 100,000. The most tokens that the workers of one chat session use in all. Claude adds the count of each finished worker with `ddctl tokens` | enforced |
+| `exceed_worker_token_limit` | ask | ask or stop: at `worker_token_limit`, ask makes Claude ask you before it starts another worker, and stop makes the script refuse a new job | enforced |
+| `route` | conditions | conditions or always. conditions: the plugin starts only for large work, a resume or a handoff, "full protocol", a file transfer from a cloud workspace, and when `linked_apply` is not auto. always: also for small work | signaled |
+| `route_min_tool_calls` | 10 | With `route: conditions`, work above this number of tool calls is large work. 10 tool calls are about 20,000 tokens of work, by an estimate from 12 trials | signaled |
+| `route_min_files` | 5 | With `route: conditions`, work that changes more files than this number is large work | signaled |
+| `max_prompt_hours` | 4 | The longest time that the work of one prompt runs, in whole hours from 1 to 168. A continuous run stops at this limit | signaled |
+| `enable_user_prompt_to_override_max_prompt_hours` | on | on or off. on: the hours that a prompt states win, also above `max_prompt_hours`. off: no prompt goes above it. A value that the script cannot read counts as off | enforced |
+| `test_sessions_max` | 0 | The most test sessions that one chat session can start. A test session is a scheduled task that tests the plugin. 0 means off | enforced |
+| `resume_prompt` | on | on: Claude asks one question with the choices Resume, Investigate and Leave it, after an interruption. off: Claude tells you in one line. The script carries the choice: `ddctl index` ends each line for stopped work with `resume: ASK` or `resume: TELL` | signaled |
+| `checkpoint_minutes` | 5 | A chat that waits this many minutes or longer saves its place first, or off | signaled |
+| `agent_max_idle_timeout` | 1800 | Seconds. An agent in the cloud workspace that has waited this long saves a handoff package and stops. The next agent opens it when what it waits for is ready. | signaled |
+| `agent_max_running_timeout` | 3600 | Seconds. An agent in the cloud workspace that has run this long saves a handoff package and stops. A new agent continues the work. The script tells the agent to finish its step 240 seconds before this limit, or at 10% of the limit when that is longer. | signaled |
+| `stale_days` | 3 | Open work with no step for this many days is marked STALE | signaled |
+| `project_deletes` | ask | ask or never. ask: Claude asks you for delete permission before a job that deletes a project file. never: the script refuses each such job | enforced |
+| `linked_apply` | ask | ask, auto or never: can a chat with a cloud workspace change project files on your computer. A chat from the message box of the Claude app is such a chat when your folders are connected. ask: Claude asks one time for each task. With ask and never, such a chat starts the plugin also for small work | enforced |
+| `linked_apply_max_files` | 300 | Files, or off. The largest job that such a chat can apply. One command there stops after 180 seconds, so the script refuses a larger job before it changes anything. | enforced |
+| `protected` | `.env*`, key and certificate files, SSH keys, password stores, token files, VPN profiles, `credentials` files, Terraform state | File names that no job can change or delete. A pattern with `/` is compared with the whole path in the project | enforced |
+| `test_patterns` | none | More names of test files and test folders, for projects that do not use the common names. No job deletes such a file without your yes. Example: `checks *_check.sh` | enforced |
+| `archive_after_days` | 14 | Finished jobs move to the archive after this many days | enforced |
+| `size_warn` | 1GB | The size of one project's records that starts a purge check | signaled |
+| `enable_auto_purge` | ask | enable, disable or ask: what happens when the records pass `size_warn`. ask offers Yes, No, Stop asking for 3 days, Stop asking for 14 days. | enforced |
+| `auto_purge_days` | 90 | A purge removes archived jobs and old restore points older than this many days | enforced |
+| `real_world_results` | off | on or off: the record of the times that the plugin helped in a real chat, or missed | enforced |
+| `results_reading` | measure | measure, ask or never: who can read that record through the script. measure: each chat, only to measure the plugin. ask: only after your yes. never: no chat | enforced |
+
+**Settings that 1.15.0 took out.** Seven settings are gone: `exceed_max_workers`, `mode_type`, `worker_wait_seconds`, `resume_ask_percent`, `agent_last_step_margin`, `connector_edits` and `test_sessions`. The setup of a new version takes their lines out of your file and writes each old value into `PREFERENCES-LOG.md`. An old `test_sessions` line that was not `on` makes `test_sessions_max` 0. Claude now asks before each change of a document that exists in a connected app.
+
+## Limits that you must know
+
+- A chat that reaches your computer can run one command there for at most 3 minutes. A longer simulation runs in steps, in Claude's cloud workspace, or by you.
+- After a purge, the records can stay over `size_warn` when most of them are newer than `auto_purge_days`. Claude then tells you.
+- A chat changes files on your computer only while the computer is on and the Claude desktop app is open, with the folders connected. Without that, Claude can only propose a change.
+- With `linked_apply: ask`, Claude asks one question before it changes files in a task.
+- Checks run in the Linux shell that the desktop app gives to Claude. A project that needs Windows or macOS tools gets "not tested", and Claude asks you if the change stays.
+- The check for secrets in job files knows 8 text patterns: a private key block, an AWS key id, two kinds of GitHub token, a key that starts with `sk-`, a Slack token, a Google API key, and a password, secret, API key or token in quotes after `=` or `:`. It can miss a secret of a different shape, and it does not read binary or encoded files.
+- The test-delete check knows test files by their names and folders (for example `tests/`, `test_*.py`, `*_test.go`, `*.test.js`, `*Test.java`). For a test file with another kind of name, add the name to `test_patterns` in the settings. Without that, such a file gets no check. A change that weakens a test inside a file is for the reviewer to find: the script names each changed test file for that review.
+- A continuous run needs the computer: while it is off or asleep, the hourly scheduled task changes nothing, and the hours count on. A stopped agent can wait up to about 1.5 hours before a firing continues its work. Each firing uses some usage, also when it only checks.
+- The time limits count only while an agent runs. While Claude waits for your answer, no agent runs, so Claude saves its place before it asks.
+- The time limits and the holds on a job use the clock of your computer. When the clock jumps, a hold ends too early or too late. The script cannot see a jump.
+- The script knows a project folder by its name and its first git commit. A copy of the folder with the same name and the same history counts as the same project.
+- A seal proves that a job is whole. It does not prove who made the job: each session that can write to the Durable-Dispatch folder can make a job with a seal.
+- With `enable_auto_purge: ask`, the question comes from Claude. The script cannot see your answer.
+- A file that is read-only, or that another program holds open (for example a document that is open in Word), stops an apply before the first change. Claude tells you which file. Close the program or take the read-only mark off. Claude then runs the same apply again.
+- The record of results shows what happened, not what would happen without the plugin. The script counts only the events that pass through it: a chat that does its work with no command of the script leaves no line. If the records were necessary is the answer of the chat, not a measure. The script sees a restart of the cloud workspace only when the chat gives it the boot value of the workspace.
+- If your user account has no read right for `PREFERENCES.md`, the script stops each step that one of your settings can forbid (seal, accept, apply, purge, result, results). The other commands use the default of each setting and say so.
+
+## For people who change the script
+
+The license permits changes (see "Author and license"). A changed version that you share must keep the license, the additional terms in `NOTICE.md` and the author line, and its README.md must say that it is changed. Each person may run the tests.
+
+**Rule for each change.** When a rule of the skills fails in real use, first make the script refuse the wrong step, or make it print a signal. Add text to a skill only when the script cannot see the event. `selfcheck.sh` holds a size limit for each skill file, so that text does not grow back.
+
+The test suite is not part of the plugin, because many of its broken copies do harm on purpose. It is in the folder `tests/` of the source repository, next to the folder `plugin/`. All test data is generated.
+
+```
+cd <the source repository>
+bash tests/simulate.sh all          # 1374 checks, in a new temporary folder that is removed at the end
+bash tests/probe.sh plugin/skills/durable-dispatch/scripts/ddctl   # 36 probes for old bugs: each must print "no"
+bash tests/mutate.sh all            # 1393 broken copies of ddctl. Run it as root, in a disposable workspace only
+bash tests/coverage.sh              # for each check: is it proven able to fail, and by which standard
+bash tests/selfcheck.sh             # the plugin agrees with itself: skills, README and ddctl
+bash tests/bench.sh 15              # benchmark: commands, their parts, and scaling, each with a 95% margin of error
+bash tests/bench.sh --ab OLD_DDCTL  # compare two versions, run in turn, so that the machine's drift cancels out
+bash tests/bench.sh --ab OLD_DDCTL 25 --gate   # the speed check for a release: exit 1 when a command is much slower than in the old version
+```
+
+Phase 15 checks the rights of files. The root user ignores these rights, so as root the suite runs those checks as the user `nobody`, with `setpriv` or `python3`.
+
+Every test must be able to fail and able to pass, measure what its name says, and protect a goal of the plugin. `mutate.sh` proves it. Each broken copy does one harm and names the goal that the harm attacks: files, work, truth, private, settings, seal, tests or tidy. For each copy, the check that is named for that harm must fail. A failure of another check does not count. After a new check, add a broken copy that does the harm that the check rules out.
+
+**Speed.** The suite cannot find a slow build, because a slow build gives correct results. Before each release, run the `--gate` line against the script of the last release. It fails when a command is slower by more than 25% and by more than the two margins of error together. The first build of 1.13.0 passed the suite and failed this check on 6 rows.
+
+**The real clock.** Most rows set the time with `DD_NOW`, so that each run is the same. The rows that start with "real clock" read the clock as a chat does. Up to ddctl 1.17.0, each clock read started the program `date`. ddctl 1.17.1 reads and formats the time in bash (4.2 and later), and uses `date` only in older bash. In Claude's cloud workspace, 5 of the 6 rows with the real clock got 15% to 38% faster. On one Windows computer, `step` and `log` got 8% to 10% faster.
+
+**Claim.** Up to ddctl 1.17.0, `claim` read each ticket of the project, so it got slower with each job. ddctl 1.17.1 reads them only for stopped work. On one Windows computer with 21 to 30 jobs in a project, `claim` of a job that the same chat holds went from 334 to 80 ms, and the first claim of a new job from 334-472 to 92-111 ms (median of 9 calls, the scripts in one folder).
+
+**The pin file.** Each project has an empty file `jobs/.pin` in its records. A command that reads the jobs holds this file open until it ends. In a connected folder of the Claude app, each file call under `jobs/` is then about 2 times faster. On one Windows computer with 27 jobs in one of 3 projects, `state` went from 697 to 363 ms, `index` of one project from 661 to 348 ms, `index` of all projects from 921 to 549 ms, and `usage` from 4427 to 2713 ms (median of 5 calls, 3 for `usage`, the two scripts in one folder). An open folder gives no such gain. Small commands such as `timer` do not open the file, because they get no gain. The benchmark in Claude's cloud workspace cannot show this gain: only a timing on your computer can.
+
+**How far the proof goes.** `coverage.sh` measures it. The phases of the suite have 1372 checks. For each of them, a broken copy names that check and makes it fail: this is the strict proof. A check that the suite runs more than one time counts each time, so the number of broken copies can be lower than the number of checks. No check has only the weak proof (a check with the weak proof fails when the script does nothing at all, which does not show that it measures what its name says). No check is without a proof. Each new check gets the strict proof. The count of `simulate.sh all` is 2 higher than the count of the phases: the 2 checks of the random runs are not in this proof.
+
+**Safety.** Many broken copies are built to do real harm, for example to delete a folder through a link, or to run text as a command. Two walls keep that harm inside the test:
+
+1. Each attack in the tests names a stand-in inside the test's own temporary folder, never a real file. `simulate.sh` deletes only a folder that holds its own marker file.
+2. `mutate.sh` runs each broken copy as an unprivileged user, in private mount, process and network namespaces: no network, new and empty `/tmp` and `/mnt` folders, and no process that outlives the run. After each batch, it checks that nothing outside the sandbox changed, and it stops at once if anything did. It refuses to run without root, because it needs root to build these walls.
+
+Run `mutate.sh` only in a disposable workspace, such as Claude's cloud workspace. Never run it on a computer with real files. After a change to `scripts/ddctl`, write the new version, line count and SHA-256 into `references/install.md`, and the version into the version check of `SKILL.md` (`release.sh` does both).
+
+## Author and license
+
+Author: rsilverblood. Copyright (C) 2026 rsilverblood. The plugin is free software under the GNU General Public License, version 3 only (GPL-3.0-only), with the additional terms in `NOTICE.md`. You may use it for any purpose, also at work, with no payment. You may change it and share it. Each copy and each changed version that you share must keep the license, the additional terms and the author line. Your settings and records are yours, under any terms. The files `LICENSE` and `NOTICE.md` in the plugin folder have the terms.
+
+## Credits
+
+Three ideas come from public skills: the check for secrets and the age of open work (softaworks, session-handoff), and the rule for a next step that can start cold (makieali, handoff). A note in the script names a fourth idea for a later version (ourines, worktree-task).
