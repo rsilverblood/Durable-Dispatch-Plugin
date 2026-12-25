@@ -4,7 +4,7 @@ The versions are those of the plugin. The helper script `ddctl` has its own vers
 
 ## 2.0.0 (2026-12-25, ddctl 1.21.0): the first public release
 
-- The plugin has a short `README.md` (the text of the plugin directory). The full user guide is now `GUIDE.md`. New: `PRIVACY.md`, which says what the plugin stores and where.
+- The plugin has a short `README.md`. The full user guide is now `GUIDE.md`. New: `PRIVACY.md`, which says what the plugin stores and where.
 - The hook that stops a forced claim now looks for a real call of the command. Before, it also stopped text that only named the command, for example a document about the plugin.
 - `plugin.json` names the home page and the repository.
 - The script did not change since 2.0.0-test.5.

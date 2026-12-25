@@ -25,7 +25,7 @@ Version 2.0.0. This is the first public release. The author tested it on one Win
 
 ## Install
 
-1. Add **Durable Dispatch** on the Plugins page of Claude.
+1. In the Claude app, open **Plugins**, then **Add**, then **Add marketplace**, and enter `rsilverblood/Durable-Dispatch-Plugin`. Install **Durable Dispatch**.
 2. In **Settings**, add this line to your instructions for Claude: `Use the durable-dispatch skill at the start of every session.`
 3. Create an empty folder named `Durable-Dispatch` in your home folder. In the desktop app, connect it to your chat together with your project folder (the **+** menu, then **Add folder**).
 4. Say: `Set up Durable Dispatch on my computer.`
