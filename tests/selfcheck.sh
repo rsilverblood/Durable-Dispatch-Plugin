@@ -57,7 +57,8 @@ checks(){
   cmds="$(sed -n '/^case "\$CMD" in/,$p' "$DD" | grep -o -E '(^|[ ;(])[a-z-]+\)' | tr -d ' ;()' | sort -u)"
   miss="$(grep -h -o -E '`ddctl [a-z][a-z-]*' $DOCS | sed 's/^`ddctl //' | sort -u | while read -r x; do printf '%s\n' "$cmds" | grep -qx -- "$x" || echo "$x"; done)"
   none "each ddctl command that the skills and the README name is a command of ddctl" "$miss"
-  miss="$(grep -h -o -E -- '--[a-z][a-z-]+' $DOCS | sort -u | while read -r x; do grep -q -F -- "$x" "$DD" "$T/simulate.sh" "$T/mutate.sh" "$T/bench.sh" "$T/probe.sh" || echo "$x"; done)"   # not this file: it names a wrong option below
+  # A line that starts with /plugin is a command of Claude Code, with options of its own (the install line, since 2.0.0)
+  miss="$(grep -h -v '^/plugin ' $DOCS | grep -o -E -- '--[a-z][a-z-]+' | sort -u | while read -r x; do grep -q -F -- "$x" "$DD" "$T/simulate.sh" "$T/mutate.sh" "$T/bench.sh" "$T/probe.sh" || echo "$x"; done)"   # not this file: it names a wrong option below
   none "each option that the skills and the README name is in ddctl or in a test script" "$miss"
   keys="$(sed -n '/^pref_table(){/,/^PTAB$/p' "$DD" | sed -n 's/^@\([a-z_]*\) .*/\1/p')"
   miss="$(for k in $keys; do grep -q "^| \`$k\` " "$README" || echo "$k"; done)"
@@ -183,4 +184,5 @@ done <<< "$DEFECTS"
 missing="$(printf '%s\n' "$clean" | sed -n 's/^  ok   //p' | while IFS= read -r c; do printf '%s\n' "$DEFECTS" | grep -q -F "$c ~~ " || echo "$c"; done)"
 [ -z "$missing" ] || { echo "checks with no planted defect:"; printf '%s\n' "$missing" | sed 's/^/  /'; }
 echo "PROVE: $caught of $n planted defects caught by their named checks. The self-check has $total checks."
-[ "$caught" -eq "$n" ] && [ "$n" -eq "$total" ] && [ -z "$missing" ]
+# A check can have more than one planted defect. The list of checks with no planted defect must be empty
+[ "$caught" -eq "$n" ] && [ "$n" -ge "$total" ] && [ -z "$missing" ]
