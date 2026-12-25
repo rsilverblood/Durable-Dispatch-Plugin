@@ -31,7 +31,7 @@ A line that starts with `OPEN` lists one project's open jobs as `<job>=<STATE>`.
 **Resume phrase or question.** A resume phrase is the user's answer for all work that is not on a `STALE` line: skip the offer or question and go ahead. A question about open work is not a go-ahead. Report each line and its next step, and change no file. Then make the offer or ask the resume question, and wait for the answer.
 
 **New work while a task waits.** A project has one task. If the index shows a waiting task for the project (`HANDOFF_TASK`, `INTERRUPTED_TASK`, `PAUSED_TASK`, `YIELDED_TASK` or `WAITING_TASK`) and the user asks for other work there, do not run `task start`: it replaces the waiting task.
-- If the new work is small work and touches no file of the waiting task's open jobs or of its snapshot: do it without a task record. Take the snapshot and do the work. Mention the waiting task in one line. ddctl records a snapshot only in a task that this session holds, so the waiting task keeps its own restore point.
+- If the new work is small work and touches no file of the waiting task's open jobs or of its snapshot: do it without a task record: run `ddctl keep`, then do the work (at `MANY_POINTS`, run the `ddctl index` that it names). Mention the waiting task in one line. The waiting task keeps its own restore point.
 - Otherwise ask with AskUserQuestion. "Add it to the waiting task": take the task with `task take`, finish the open jobs whose files the new work touches, then add the new work as one more job. "Do it after the waiting task": leave the new work for now.
 
 **The resume question.** Use AskUserQuestion: "Work on <project> stopped before it finished: <jobs or task>. What next?" Options, recommended first:

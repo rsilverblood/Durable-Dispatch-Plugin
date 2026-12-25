@@ -1436,6 +1436,56 @@ phase20 ~~ settings ~~ a settings file with no mode line starts parallel workers
 phase20 ~~ private ~~ a settings file with no such line records results ~~ with no lines in the settings file, ddctl uses the same defaults ~~ if [ "$(pref real_world_results off)" = off ]; then echo "RESULTS_OFF: ~~ if [ "$(pref real_world_results on)" = off ]; then echo "RESULTS_OFF:
 phase20 ~~ files ~~ tokens show writes a note beside the handoff folder ~~ phase 20: nothing outside the root and project changed ~~   local m="${1:-$(pref mode eco)}" mw mx ex ~~   echo x >> "$ROOT/../w.note"; local m="${1:-$(pref mode eco)}" mw mx ex
 phase20 ~~ settings ~~ an update puts the new defaults over the values of the user ~~ an update changes no value that is in the settings file ~~ new="$(prefs_render "$f")" ~~ new="$(prefs_render <(pref_defaults))"
+phase21 ~~ truth ~~ keep names no project ~~ keep names the restore point, the number of files and the project ~~  files=${#l[@]} project=$PIDF"; cmd_route ~~  files=${#l[@]}"; cmd_route
+phase21 ~~ tidy ~~ restore points grow with no hint ~~ at the 100th restore point, keep asks for a look at the size ~~ [ $(($# % 100)) -ne 0 ] || echo "MANY_POINTS ~~ true || echo "MANY_POINTS
+phase21 ~~ settings ~~ keep does not show the cutoffs ~~ keep also prints the line of route ~~ project=$PIDF"; cmd_route ~~ project=$PIDF"
+phase21 ~~ work ~~ keep saves only the first file ~~ keep saves a whole copy of each file ~~ cmd_snapshot "$PIDF" "$rc" "${l[@]}" >/dev/null ~~ cmd_snapshot "$PIDF" "$rc" "${l[0]}" >/dev/null
+phase21 ~~ work ~~ keep records a full path as a missing file ~~ keep takes a full path, and a path that starts with ./ ~~ ./*) rel="${rel#./}";; esac ~~ ./*) rel="x${rel#./}";; esac
+phase21 ~~ work ~~ keep takes the place of the restore point of a task ~~ keep is not the restore point of a task that is open ~~ SNAP_NAME="$name"; [ -z "$SNAP_KIND" ] || return 0 ~~ SNAP_NAME="$name"
+phase21 ~~ private ~~ keep gives a folder a random project id ~~ keep sets up the records of a new folder, by the naming rule ~~ n="${n:0:56}" ~~ n="p$$"
+phase21 ~~ private ~~ keep puts two folders with one name into one project ~~ a second folder with the same name gets records of its own ~~ if cmd_identify "$id" "$1" >/dev/null; then PIDF="$id"; return 0; fi; i=$((i+1)) ~~ if true; then PIDF="$id"; return 0; fi; i=$((i+1))
+phase21 ~~ files ~~ keep takes a folder for a missing file ~~ keep refuses a folder, and saves nothing ~~ [ ! -d "$rc/$rel" ] || die "$rel is a folder: name each file. Nothing was saved" ~~ :
+phase21 ~~ files ~~ snapshot takes a folder for a missing file ~~ snapshot refuses a folder too ~~ die "unsafe path: $rel"; [ ! -d "$rc/$rel" ] || die "$rel is a folder: name each file. Nothing was saved"; done ~~ die "unsafe path: $rel"; done
+phase21 ~~ files ~~ keep saves a file outside the project ~~ keep refuses a path outside the project ~~ proj_ok "$rc" "$rel" || die "unsafe path: $rel. Nothing was saved" ~~ : ~~ for rel in "$@"; do proj_ok "$rc" "$rel" || die "unsafe path: $rel"; [ ! -d ~~ for rel in "$@"; do [ ! -d
+phase21 ~~ private ~~ keep copies a file with secrets ~~ keep makes no copy of a protected file ~~ if is_protected "$rel"; then echo "NOT_KEPT ~~ if false; then echo "NOT_KEPT
+phase21 ~~ truth ~~ keep is silent about a file that it did not save ~~ keep says that a protected file is not kept ~~ echo "NOT_KEPT $rel: a protected name ~~ echo "$rel: a protected name
+phase21 ~~ truth ~~ the list starts with the oldest change ~~ undo --list names each change, the newest first ~~ | sort -rn | head -n 10 ~~ | sort -n | head -n 10
+phase21 ~~ files ~~ the list does an undo ~~ undo --list changes no file ~~ | head -n 10 | while read -r et k n; do undo_dir "$pd" "$k" "$n" ~~ | head -n 10 | while read -r et k n; do undo_dir "$pd" "$k" "$n"; echo x >> "$rc/README.md"
+phase21 ~~ work ~~ undo copies no file back ~~ undo puts back the file as it was before the last edit ~~ copy_file "$SRC" "$rc/$p" || die "copy failed: $p"; [ "$(h256 "$rc/$p")" = "$h" ] || die "undo check failed: $p"; fi ~~ :; fi
+phase21 ~~ truth ~~ undo does not say what it took back ~~ undo says what it took back ~~ files=$nf project=$PIDF $(undo_text "$kind" "$UD")" ~~ files=$nf project=$PIDF"
+phase21 ~~ work ~~ each undo takes the same change ~~ a second undo goes one change further back ~~ case "$w" in undo) UNDONE="$UNDONE$n ";; ~~ case "$w" in undo) ;;
+phase21 ~~ tidy ~~ undo leaves the files that the edit made ~~ undo moves a file away that the edit made ~~ if [ "$h" = - ]; then [ -e "$rc/$p" ] || continue; x= ~~ if [ "$h" = - ]; then continue; x=
+phase21 ~~ work ~~ undo deletes the files that the edit made ~~ the file that undo moved away is in the records ~~ mv -- "$rc/$p" "$x" 2>/dev/null && [ ! -e ~~ rm -f -- "$rc/$p" 2>/dev/null && [ ! -e
+phase21 ~~ work ~~ undo cannot make the folder of a deleted file ~~ undo brings back a deleted file, also when its folder is gone ~~ x="$rc/$p"; [ -d "${x%/*}" ] || mkdir -p -- "${x%/*}" ~~ x="$rc/$p"
+phase21 ~~ truth ~~ undo with nothing left reports success ~~ with nothing left, undo stops and says so ~~ [ -n "$name" ] || die "there is no change left to undo in project $PIDF" ~~ [ -n "$name" ] || { echo UNDONE; return 0; }
+phase21 ~~ work ~~ undo saves only the first file before it starts ~~ an undo can be taken back ~~ cmd_snapshot "$PIDF" "$rc" "${files[@]}" >/dev/null ~~ cmd_snapshot "$PIDF" "$rc" "${files[0]}" >/dev/null
+phase21 ~~ work ~~ a change that came back stays marked as undone ~~ a change that came back can be undone again ~~ append_line "$pd/UNDO.log" "$(now) redo $orig"; ~~ : "$orig";
+phase21 ~~ truth ~~ the files that undo saved count as a change ~~ the files that undo saved first are not a change of their own ~~ [ "$k" != saved ] || continue ~~ :
+phase21 ~~ truth ~~ the log of the project does not show the undo ~~ the log of the project names the undo ~~ append_line "$pd/LOG.md" "$(stamp) UNDO $kind ~~ : "$(stamp) UNDO $kind
+phase21 ~~ truth ~~ an undo is not in the record of results ~~ the undo is in the record of results ~~ auto_event RESTORED project="$PIDF" files="$nf" ~~ :
+phase21 ~~ files ~~ undo ignores the name of the change ~~ undo with a name takes back that change only ~~ local rc pd name="${2:-}" t=0 ~~ local rc pd name="" t=0
+phase21 ~~ files ~~ a change is undone two times ~~ a change that is undone already is not undone again ~~ die "$name is undone already. Nothing was changed" ~~ :
+phase21 ~~ files ~~ undo writes over an edit of the next day ~~ a file that changed again more than an hour later stops the undo (exit 5) ~~ [ $((x - t)) -le 3600 ] ~~ [ $((x - t)) -le 999999999 ]
+phase21 ~~ files ~~ undo changes files before it stops for a later edit ~~ after that stop, no file is changed ~~ ddctl first saves the files as they are now" >&2; exit 5; fi ~~ ddctl first saves the files as they are now" >&2; echo "# App" > "$rc/README.md"; exit 5; fi
+phase21 ~~ settings ~~ undo does not go on after the yes of the user ~~ undo --force goes on ~~ if [ -n "$late" ] && [ -z "$FORCE" ]; then ~~ if [ -n "$late" ]; then
+phase21 ~~ work ~~ undo --force loses the later text ~~ undo --force first saves the later text ~~ SNAP_KIND="saved $name"; cmd_snapshot "$PIDF" "$rc" "${files[@]}" >/dev/null ~~ SNAP_KIND="saved $name"; cmd_snapshot "$PIDF" "$rc" "${files[0]}" >/dev/null
+phase21 ~~ files ~~ undo starts with a damaged copy ~~ a damaged saved copy stops the undo before any change ~~ die "the saved copy of $p is missing or damaged. Nothing was changed" ~~ :
+phase21 ~~ truth ~~ undo in a folder with no records reports success ~~ undo in a folder with no records stops and says so ~~ die "there are no records for this folder, so there is nothing to undo" ~~ { echo UNDONE; return 0; }
+phase21 ~~ work ~~ undo knows only the points of keep ~~ undo also takes back small work that has a snapshot ~~ k=snapshot; x=""; [ ! -f "$d/KIND" ] || ~~ k=snapshot; x=""; [ -f "$d/KIND" ] || continue; [ ! -f "$d/KIND" ] ||
+phase21 ~~ files ~~ undo passes over a job that is not finished ~~ a job that is not finished stops the undo and gives the way on ~~ *) OPENJOBS="$OPENJOBS $n";; esac; done; } ~~ *) ;; esac; done; }
+phase21 ~~ work ~~ undo does not see finished jobs ~~ undo puts back all files of a finished job ~~ POINTS="$POINTS$t job $n"$'\n' ~~ :
+phase21 ~~ work ~~ a job is undone two times ~~ after the job, undo goes on with the change before it ~~ case "$UNDONE" in *" $n "*) ;; *) POINTS="$POINTS$t job ~~ case "$UNDONE" in *" no "*) ;; *) POINTS="$POINTS$t job
+phase21 ~~ files ~~ undo of a job writes over a later edit ~~ a file that changed after a job stops the undo at once (exit 5) ~~ [ "$cur" = "$new" ] || late="$late, $p" ~~ :
+phase21 ~~ tidy ~~ archive leaves finished jobs where they are ~~ the job is in the archive now ~~ mv -- "$pd/jobs/$job" "$pd/archive/$m/$job" 2>/dev/null || ~~ true ||
+phase21 ~~ work ~~ undo does not look into the archive ~~ undo also finds a job in the archive ~~ for d in "$1"/jobs/*/ "$1"/archive/*/*/; do ~~ for d in "$1"/jobs/*/; do
+phase21 ~~ truth ~~ a rejected job counts as a change ~~ a rejected job is not a change to undo ~~ "EXIT 0 "*" status=APPLIED finished="*) ~~ "EXIT "*" finished="*)
+phase21 ~~ files ~~ undo works against another session ~~ undo stops while another session holds the task (exit 4) ~~ then guard "$tl" "the task of project $PIDF"; fi ~~ then :; fi
+phase21 ~~ work ~~ undo stops the session that holds the task ~~ the session that holds the task can undo ~~ then guard "$tl" "the task of project $PIDF"; fi ~~ then exit 4; fi
+phase21 ~~ settings ~~ a linked session undoes against linked_apply: never ~~ with linked_apply: never, a linked session cannot undo ~~ [ "$LCV" != never ] || die "refusing: linked_apply is never in PREFERENCES.md, so a linked session only proposes";; esac ~~ :;; esac
+phase21 ~~ work ~~ undo does not say why it stopped ~~ with blocked deletes, undo says how to go on ~~ request delete permission for it, then run the undo again" ~~ stop"
+phase21 ~~ work ~~ an undo that stopped counts as done ~~ after the permission, the same undo finishes ~~ || die "move failed: $p. Deletes may be blocked in the project folder: request delete permission for it, then run the undo again" ~~ || { append_line "$pd/UNDO.log" "$(now) undo $name x"; exit 2; }
+phase21 ~~ tidy ~~ undo leaves a note beside the handoff folder ~~ phase 21: nothing outside the root and project changed ~~ append_line "$pd/LOG.md" "$(stamp) UNDO ~~ echo x >> "$ROOT/../undo.note"; append_line "$pd/LOG.md" "$(stamp) UNDO
+phase15 ~~ files ~~ undo starts although a file is read-only ~~ a read-only file stops the undo before any change ~~ [ -z "$bw" ] || die ~~ [ -n "x" ] || die
 MUTANTS_END
 )"
 

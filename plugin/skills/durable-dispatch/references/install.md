@@ -19,9 +19,9 @@ Read by a session that installs or updates ddctl, or that sets up the Durable-Di
 
 ## The script
 
-- Version: `ddctl 1.21.0`
-- SHA-256 of the file: `34000cc5f8bcb45ef6c3c6aa2e074b24f537975e5f53f19eab1267d95db9c029`
-- Size: 2266 lines, about 190 KB. Bash on Linux, also the Linux shell that the Claude desktop app gives to Claude on Windows. macOS is not supported.
+- Version: `ddctl 1.22.0`
+- SHA-256 of the file: `153195c1bf26e544e4bbdd5d274c481670f4a0db781c7c34f6d0797ae4ee96b5`
+- Size: 2369 lines, about 210 KB. Bash on Linux, also the Linux shell that the Claude desktop app gives to Claude on Windows. macOS is not supported.
 
 The script is the file `scripts/ddctl` in this skill's folder. The "Base directory" line that shows when this skill loads gives the folder. Copy the file, and check its hash:
 
@@ -32,4 +32,4 @@ sha256sum ddctl        # or: shasum -a 256 ddctl
 
 Do not read the script into the conversation: it is too large (see "Size" above).
 
-The tests of ddctl are not part of the plugin. They are in the folder `tests/` of the source repository: `bash tests/simulate.sh all` runs 1374 checks, and `tests/mutate.sh` breaks 1393 copies of the script on purpose to show that each check can fail. Run them only in a disposable cloud workspace, because many broken copies are built to do harm.
+The tests of ddctl are not part of the plugin. They are in the folder `tests/` of the source repository: `bash tests/simulate.sh all` runs 1424 checks, and `tests/mutate.sh` breaks 1443 copies of the script on purpose to show that each check can fail. Run them only in a disposable cloud workspace, because many broken copies are built to do harm.

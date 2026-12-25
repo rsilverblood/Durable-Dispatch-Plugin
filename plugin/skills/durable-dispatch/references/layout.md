@@ -21,7 +21,8 @@ Durable-Dispatch/
     ├── cloud-setup.sh  installs that a cloud session needs for analysis
     ├── jobs/<job>/     TICKET.md, PROPOSAL.md, CHANGES.txt, files/, changes.patch, review/,
     │                   scratch/, PROGRESS.md, LEASE, MANIFEST.txt, RESULT.md, backup/, removed/
-    ├── snapshots/      restore points for small work
+    ├── snapshots/      restore points: of `keep`, of small work with records, and of the files before an undo
+    ├── UNDO.log        the changes that an undo took back
     └── archive/YYYY-MM/<job>/
 ```
 

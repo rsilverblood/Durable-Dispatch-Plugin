@@ -15,7 +15,7 @@ Read by a session that reads, explains or changes a setting in PREFERENCES.md, o
 | `max_workers` | a number | ddctl workers: your limit for parallel workers in one chat session. Each chat session has this limit for itself |
 | `worker_token_limit` | a number, or none | `ddctl tokens` and you: the tokens that the workers of one chat session may use in all (`references/protocol.md`, section 0). Default 500000 |
 | `exceed_worker_token_limit` | ask, stop | at the limit, `ask`: you ask the user before you start another worker. `stop`: ddctl refuses a new ticket |
-| `route` | conditions, always | SKILL.md: with `conditions`, small work loads no other skill and gets no records. `ddctl route` prints the three route values and `linked_apply` in one line |
+| `route` | conditions, always | SKILL.md: with `conditions`, small work gets a restore point (`ddctl keep`) and no other records. `ddctl route` and `ddctl keep` print the three route values and `linked_apply` in one line |
 | `route_min_tool_calls` | 1 to 1000 | SKILL.md: work above this number of tool calls is not small |
 | `route_min_files` | 1 to 1000 | SKILL.md: work that changes more files than this number is not small |
 | `max_prompt_hours` | 1 to 168 hours | ddctl and you: the longest time that the work of one prompt runs. ddctl prints `RUN_LIMIT` at the limit (`references/long-runs.md`). Default 4 |

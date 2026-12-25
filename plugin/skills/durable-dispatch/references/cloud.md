@@ -15,7 +15,7 @@ After the resume check (`SKILL.md`, "Resume check"), read `linked_apply` with `d
 - `auto`: the user's request or resume phrase is the yes.
 - `never`: only propose. ddctl refuses the apply.
 
-For small work, after `ddctl snapshot`, a linked session edits the file in the shell on the computer. It does not retype a file from tool output, which can be cut short.
+For small work, after `ddctl keep` or `ddctl snapshot`, a linked session edits the file in the shell on the computer. It does not retype a file from tool output, which can be cut short.
 
 ## Waits (cloud workspace)
 

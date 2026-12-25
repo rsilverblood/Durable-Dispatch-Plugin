@@ -1,7 +1,7 @@
 {
   "name": "durable-dispatch",
   "displayName": "Durable Dispatch",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Continues long work after a stop: writes down each step, so that a new chat or an hourly check can go on. Backs up each larger change, so that Claude can undo it, and checks each file transfer by its hash.",
   "author": {
     "name": "rsilverblood"

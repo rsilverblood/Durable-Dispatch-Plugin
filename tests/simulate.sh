@@ -2090,6 +2090,10 @@ phase15(){
   check "the write check does not make a file through a link that points out of the project" test ! -e "$HOMEX/outside-new.txt"
   eq "phase 15, part 4: nothing outside the root and project changed" "$(outside_hash)" "$OUT0"
   unset DD_NOW
+  sec
+  reset_world; export DD_NOW=$((T0+500)); DD_NOW=$((T0+100)) c keep "$PROJ" README.md src/parser.py >/dev/null; for f in README.md src/parser.py; do echo edit > "$PROJ/$f"; touch -d "@$((T0+110))" "$PROJ/$f"; done
+  chmod 444 "$PROJ/src/parser.py"; to_user; out="$(cu undo "$PROJ" 2>&1)"
+  eq "a read-only file stops the undo before any change" "$? $(printf '%s' "$out" | grep -c 'no write right for: src/parser.py') $(cat "$PROJ/README.md")" "2 1 edit"; unset DD_NOW
 }
 phase16(){
   echo "PHASE 16: evidence of value. ddctl records by itself the events that show that its records carried work on"
@@ -2651,9 +2655,107 @@ phase20(){
   eq "phase 20: nothing outside the root and project changed" "$(outside_hash)" "$OUT0"
   unset DD_NOW
 }
+phase21(){
+  echo "PHASE 21: keep and undo: an undo for each change (ddctl 1.22.0)"
+  local A=20261124-1000-a B=20261124-1100-b out pd n s
+  ed(){ printf '%s\n' "$2" > "$PROJ/$1"; touch -d "@$3" "$PROJ/$1"; }   # ed FILE TEXT EPOCH: an edit at that time
+  k(){ DD_NOW="$1" c keep "$PROJ" "${@:2}"; }                            # k EPOCH FILE...
+  names(){ c undo "$PROJ" --list | cut -d' ' -f2; }
+  reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+100))
+  echo " part 1: keep"
+  out="$(c keep "$PROJ" src/parser.py "docs/legacy notes.md" new.txt --note "strip the input")"
+  has "keep names the restore point, the number of files and the project" "$out" "files=3 project=app"
+  has "keep also prints the line of route" "$out" "route=conditions min_tool_calls=10"
+  s="$(printf '%s\n' "$out" | sed -n 's/^KEPT \([^ ]*\) .*/\1/p')"
+  eq "keep saves a whole copy of each file" "$(h "$pd/snapshots/$s/files/src/parser.py") $(h "$pd/snapshots/$s/files/docs/legacy notes.md")" "$(h "$PROJ/src/parser.py") $(h "$PROJ/docs/legacy notes.md")"
+  eq "keep takes a full path, and a path that starts with ./" "$(c keep "$PROJ" "$PROJ/README.md" ./docs/logo.bin >/dev/null; for n in "$pd"/snapshots/*/SNAPSHOT.txt; do grep -c -x -E '[0-9a-f]{64}  (README.md|docs/logo.bin)' "$n"; done | sort -rn | head -n 1)" 2
+  c task app start desktop-t 30 "a task" >/dev/null; c keep "$PROJ" README.md >/dev/null
+  lacks "keep is not the restore point of a task that is open" "$(c task app show)" "snapshot:"
+  c task app done --holder desktop-t >/dev/null
+  mkdir -p "$HOMEX/code/My App (v2)" "$HOMEX/code/other/app"; echo x > "$HOMEX/code/My App (v2)/x.txt"; echo y > "$HOMEX/code/other/app/y.txt"
+  has "keep sets up the records of a new folder, by the naming rule" "$(c keep "$HOMEX/code/My App (v2)" x.txt)" "project=my-app-v2"
+  has "a second folder with the same name gets records of its own" "$(c keep "$HOMEX/code/other/app" y.txt)" "project=app-2"
+  n="$(ls "$pd/snapshots" | wc -l)"; out="$(c keep "$PROJ" README.md src 2>&1)"
+  eq "keep refuses a folder, and saves nothing" "$? $(ls "$pd/snapshots" | wc -l) $(printf '%s' "$out" | grep -c 'is a folder')" "2 $n 1"
+  out="$(c snapshot app "$PROJ" README.md src 2>&1)"
+  eq "snapshot refuses a folder too" "$? $(ls "$pd/snapshots" | wc -l)" "2 $n"
+  out="$(c keep "$PROJ" README.md ../IMPORTANT.txt 2>&1)"
+  eq "keep refuses a path outside the project" "$? $(ls "$pd/snapshots" | wc -l)" "2 $n"
+  echo "TOKEN" > "$PROJ/.env"; out="$(c keep "$PROJ" README.md .env 2>&1)"
+  eq "keep makes no copy of a protected file" "$(find "$ROOT" -name .env | wc -l | tr -d ' ')" 0
+  has "keep says that a protected file is not kept" "$out" "NOT_KEPT .env"
+  reset_world; for n in $(seq 98); do mkdir "$ROOT/projects/app/snapshots/$((T0-n))-1"; done
+  eq "at the 100th restore point, keep asks for a look at the size" "$(c keep "$PROJ" README.md | grep -c MANY_POINTS) $(c keep "$PROJ" README.md | grep -c '^MANY_POINTS 100: run ddctl index app') $(c keep "$PROJ" README.md | grep -c MANY_POINTS)" "0 1 0"
+  echo " part 2: undo of small edits"
+  reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+5000))
+  k $((T0+100)) src/parser.py new.txt "docs/legacy notes.md" --note "strip the input" >/dev/null
+  ed src/parser.py "first edit" $((T0+110)); ed new.txt "made by the edit" $((T0+110)); rm -r "$PROJ/docs"
+  k $((T0+200)) src/parser.py --note "second edit" >/dev/null; ed src/parser.py "second edit" $((T0+210)); n="$(tree_hash)"
+  eq "undo --list names each change, the newest first" "$(c undo "$PROJ" --list | sed 's/^UNDO_POINT [^ ]* //')" "$(printf '%s keep files=1 second edit\n%s keep files=3 strip the input' "$(date -u -d "@$((T0+200))" +%Y-%m-%dT%H:%MZ)" "$(date -u -d "@$((T0+100))" +%Y-%m-%dT%H:%MZ)")"
+  eq "undo --list changes no file" "$(tree_hash)" "$n"
+  out="$(c undo "$PROJ" 2>&1)"
+  eq "undo puts back the file as it was before the last edit" "$(cat "$PROJ/src/parser.py")" "first edit"
+  has "undo says what it took back" "$out" "files=1 project=app second edit"
+  c undo "$PROJ" >/dev/null 2>&1
+  eq "a second undo goes one change further back" "$(sed -n 1p "$PROJ/src/parser.py")" "def parse(x):"
+  check "undo moves a file away that the edit made" test ! -e "$PROJ/new.txt"
+  eq "the file that undo moved away is in the records" "$(find "$pd/snapshots" -path '*/removed/new.txt' -exec cat {} +)" "made by the edit"
+  eq "undo brings back a deleted file, also when its folder is gone" "$(cat "$PROJ/docs/legacy notes.md" 2>/dev/null)" "old notes"
+  n="$(tree_hash)"; out="$(c undo "$PROJ" 2>&1)"; eq "with nothing left, undo stops and says so" "$? $(printf '%s' "$out" | grep -c 'no change left to undo')" "2 1"
+  s="$(sed -n '$s/.* //p' "$pd/UNDO.log")"; c undo "$PROJ" "$s" >/dev/null 2>&1
+  eq "an undo can be taken back" "$(cat "$PROJ/src/parser.py" "$PROJ/new.txt" 2>/dev/null | tr '\n' '|')" "first edit|made by the edit|"
+  eq "a change that came back can be undone again" "$(c undo "$PROJ" --list | grep -c 'strip the input')" 1
+  eq "the files that undo saved first are not a change of their own" "$(names | wc -l | tr -d ' ')" 1
+  has "the log of the project names the undo" "$(cat "$pd/LOG.md")" "UNDO keep"
+  has "the undo is in the record of results" "$(cat "$ROOT/real-world-results/AUTO.log")" "RESTORED ddctl="
+  reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+5000)); n="$(h "$PROJ/README.md")"
+  k $((T0+100)) README.md >/dev/null; ed README.md "older" $((T0+110)); k $((T0+200)) src/parser.py >/dev/null; ed src/parser.py "newer" $((T0+210)); s="$(names | tail -n 1)"
+  c undo "$PROJ" "$s" >/dev/null 2>&1; eq "undo with a name takes back that change only" "$(h "$PROJ/README.md") $(cat "$PROJ/src/parser.py")" "$n newer"
+  ed README.md "a new text" $((T0+300)); out="$(c undo "$PROJ" "$s" 2>&1)"
+  eq "a change that is undone already is not undone again" "$? $(cat "$PROJ/README.md")" "2 a new text"
+  echo " a file that changed again later, a damaged copy, a folder with no records"
+  reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+90000)); k $((T0+100)) README.md src/parser.py >/dev/null; ed README.md "by Claude" $((T0+110)); ed src/parser.py "by the user, the next day" $((T0+86000))
+  out="$(c undo "$PROJ" 2>&1)"; n=$?
+  eq "a file that changed again more than an hour later stops the undo (exit 5)" "$n $(printf '%s' "$out" | grep -c 'LATER_EDIT: src/parser.py changed again')" "5 1"
+  eq "after that stop, no file is changed" "$(cat "$PROJ/README.md" "$PROJ/src/parser.py" | tr '\n' '|')" "by Claude|by the user, the next day|"
+  c undo "$PROJ" --force >/dev/null 2>&1; eq "undo --force goes on" "$(cat "$PROJ/README.md")" "# App"
+  eq "undo --force first saves the later text" "$(grep -r -l -x "by the user, the next day" "$pd/snapshots" | wc -l | tr -d ' ')" 1
+  reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+5000)); k $((T0+100)) README.md src/parser.py >/dev/null; ed README.md "e1" $((T0+110)); ed src/parser.py "e2" $((T0+110)); n="$(tree_hash)"
+  for s in "$pd"/snapshots/*/files/src/parser.py; do echo damaged > "$s"; done; out="$(c undo "$PROJ" 2>&1)"
+  eq "a damaged saved copy stops the undo before any change" "$? $(tree_hash)" "2 $n"
+  mkdir -p "$HOMEX/code/fresh"; echo z > "$HOMEX/code/fresh/z.txt"; out="$(c undo "$HOMEX/code/fresh" 2>&1)"
+  eq "undo in a folder with no records stops and says so" "$? $(printf '%s' "$out" | grep -c 'no records for this folder')" "2 1"
+  reset_world; export DD_NOW=$((T0+5000)); DD_NOW=$((T0+100)) c snapshot app "$PROJ" README.md >/dev/null; ed README.md "an edit with records" $((T0+110)); c undo "$PROJ" >/dev/null 2>&1
+  eq "undo also takes back small work that has a snapshot" "$(cat "$PROJ/README.md")" "# App"
+  echo " part 3: undo of finished jobs"
+  reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+100)); k $((T0+50)) README.md >/dev/null; ed README.md "small edit" $((T0+60)); n="$(tree_hash)"
+  job5 "$A" "MODIFY src/parser.py v2" "NEW src/extra.py made by the job" "DELETE docs/logo.bin"; c apply app "$A" "$PROJ" --holder d >/dev/null
+  out="$(c undo "$PROJ" 2>&1)"; eq "a job that is not finished stops the undo and gives the way on" "$? $(printf '%s' "$out" | grep -c "not finished: $A.*ddctl rollback")" "2 1"
+  c finish app "$A" 0 APPLIED "ok" --holder d >/dev/null; c undo "$PROJ" >/dev/null 2>&1
+  eq "undo puts back all files of a finished job" "$(tree_hash)" "$n"
+  c undo "$PROJ" >/dev/null 2>&1; eq "after the job, undo goes on with the change before it" "$(cat "$PROJ/README.md")" "# App"
+  reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+100)); job5 "$A" "MODIFY src/parser.py v2" "MODIFY README.md r2"; c apply app "$A" "$PROJ" --holder d >/dev/null; c finish app "$A" 0 APPLIED "ok" --holder d >/dev/null
+  ed README.md "the user goes on" $((T0+130)); out="$(c undo "$PROJ" 2>&1)"
+  eq "a file that changed after a job stops the undo at once (exit 5)" "$? $(cat "$PROJ/src/parser.py" "$PROJ/README.md" | tr '\n' '|')" "5 v2|the user goes on|"
+  ed README.md r2 $((T0+140)); export DD_NOW=$((T0+30*DAY)); c archive app >/dev/null; check "the job is in the archive now" test ! -e "$pd/jobs/$A"
+  c undo "$PROJ" >/dev/null 2>&1; eq "undo also finds a job in the archive" "$(tree_hash)" "$PRE"
+  job5 "$B" "MODIFY README.md r3"; c finish app "$B" 1 REJECTED "no" >/dev/null 2>&1; eq "a rejected job is not a change to undo" "$(names | wc -l | tr -d ' ')" 0
+  echo " part 4: other sessions, the user's limits, blocked deletes"
+  reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+500)); k $((T0+100)) README.md >/dev/null; ed README.md "e1" $((T0+110)); c task app start desktop-other 30 "work" >/dev/null
+  out="$(c undo "$PROJ" --holder desktop-me 2>&1)"; eq "undo stops while another session holds the task (exit 4)" "$? $(cat "$PROJ/README.md")" "4 e1"
+  c undo "$PROJ" --holder desktop-other >/dev/null 2>&1; eq "the session that holds the task can undo" "$(cat "$PROJ/README.md")" "# App"
+  c task app done --holder desktop-other >/dev/null; k $((T0+200)) README.md >/dev/null; ed README.md "e2" $((T0+210)); sed -i 's/^linked_apply: .*/linked_apply: never/' "$ROOT/PREFERENCES.md"
+  out="$(c undo "$PROJ" --holder linked-x 2>&1)"; eq "with linked_apply: never, a linked session cannot undo" "$? $(cat "$PROJ/README.md")" "2 e2"
+  reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+500)); k $((T0+100)) made.txt >/dev/null; ed made.txt "made" $((T0+110)); make_bridge; BRIDGE=1
+  out="$(c undo "$PROJ" 2>&1)"; has "with blocked deletes, undo says how to go on" "$out" "request delete permission"
+  grant "$PROJ"; c undo "$PROJ" >/dev/null 2>&1; BRIDGE=0
+  check "after the permission, the same undo finishes" test ! -e "$PROJ/made.txt"
+  eq "phase 21: nothing outside the root and project changed" "$(outside_hash)" "$OUT0"
+  unset DD_NOW
+}
 case "${1:-all}" in
-  phase1) phase1;; phase2) phase2;; phase3) phase3;; phase4) phase4;; phase5) phase5;; phase6) phase6;; phase7) phase7;; phase8) phase8;; phase9) phase9;; phase10) phase10;; phase11) phase11;; phase12) phase12;; phase13) phase13;; phase14) phase14;; phase15) phase15;; phase16) phase16;; phase17) phase17;; phase18) phase18;; phase19) phase19;; phase20) phase20;; random) random_sim "${2:-100}";; random-bridge) random_bridge "${2:-50}";;
-  all) phase1; phase2; phase3; phase4; phase5; phase6; phase7; phase8; phase9; phase10; phase11; phase12; phase13; phase14; phase15; phase16; phase17; phase18; phase19; phase20; random_sim "${2:-100}"; random_bridge "${2:-50}";;
+  phase1) phase1;; phase2) phase2;; phase3) phase3;; phase4) phase4;; phase5) phase5;; phase6) phase6;; phase7) phase7;; phase8) phase8;; phase9) phase9;; phase10) phase10;; phase11) phase11;; phase12) phase12;; phase13) phase13;; phase14) phase14;; phase15) phase15;; phase16) phase16;; phase17) phase17;; phase18) phase18;; phase19) phase19;; phase20) phase20;; phase21) phase21;; random) random_sim "${2:-100}";; random-bridge) random_bridge "${2:-50}";;
+  all) phase1; phase2; phase3; phase4; phase5; phase6; phase7; phase8; phase9; phase10; phase11; phase12; phase13; phase14; phase15; phase16; phase17; phase18; phase19; phase20; phase21; random_sim "${2:-100}"; random_bridge "${2:-50}";;
 esac
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

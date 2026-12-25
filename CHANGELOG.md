@@ -2,7 +2,16 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.1.0 (2026-12-25, ddctl 1.22.0): undo for each change
+
+- New command `ddctl keep`: it saves the files before a small edit, with one call and no task. Before, small edits had no backup.
+- New command `ddctl undo`: it puts back the files of the last small edit or the last finished job, also from a new chat, and one change further back each time. It first saves the files as they are now, so an undo can be taken back. Before, a finished job had a backup, but no command used it.
+- `ddctl snapshot` refuses a folder. Before, it took a folder for a missing file, and a later restore moved the whole folder into the records.
+- The guide shows the 5 settings that matter most first.
+
 ## 2.0.1 (2026-12-25, ddctl 1.21.0): no hook, and a clearer README
+
+Published together with 2.1.0.
 
 - The experimental hook is gone. The skill still says that only the user runs a forced claim, and the script still asks for a reason. Without a hook, the plugin runs no command of its own before a tool call.
 - The README says more clearly what the plugin does: work that continues after a stop, long runs, and undo.

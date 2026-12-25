@@ -2,16 +2,17 @@
 
 Durable Dispatch keeps work on your computer safe when a Claude session stops early. A session can stop at a usage limit, a closed app, or a restart. With this plugin, the next session can see what was done, what is left, and how to continue.
 
-Plugin version 2.0.1, with the helper script ddctl 1.21.0. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. macOS is not supported.
+Plugin version 2.1.0, with the helper script ddctl 1.22.0. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. macOS is not supported.
 
 > **Before you use it: some features use a lot more of your plan.** Long runs and parallel agents can raise your usage dramatically. Use them selectively, for work that needs them. This plugin does not suit every project or every chat: for a quick question or a small one-time change, you may not need it.
 
 ## What it does
 
-- **Sizes each task, and starts only when it pays.** A question costs almost nothing. Small work (at most 10 tool calls and 5 files, by Claude's estimate) runs with no records at all: in 12 trials the records cost 7,000 to 11,000 tokens for a small edit. Larger work becomes one or more jobs. A job is one change with one purpose, kept in its own folder with a seal (see "Seals each change"). The plugin also starts for a resume or a handoff, for the words "full protocol", and when a chat with a cloud workspace sends files to your computer. Such a chat also starts the plugin for each change of your files while `linked_apply` is not `auto`. You set the two cutoffs with `route_min_tool_calls` and `route_min_files`. With `route: always`, small work gets a task record and a restore point (a copy of the files before the change), as before 1.13.0.
+- **Can undo each change.** Say `Undo the last change`, also in a new chat. The plugin puts back the files of the last small edit or the last finished job. Say it again to go one change further back. Before it puts files back, it saves them as they are now, so an undo can be taken back too. When a file changed again more than an hour after the edit, maybe by you, Claude asks you first. A file with a protected name, such as `.env`, gets no copy, so an undo cannot bring it back. Changes that you make yourself, and changes from before you installed the plugin, have no restore point.
+- **Sizes each task, and starts only when it pays.** A question costs almost nothing. Small work (at most 10 tool calls and 5 files, by Claude's estimate) gets a restore point with one short call, and no other records: in 12 trials the full records cost 7,000 to 11,000 tokens for a small edit. Larger work becomes one or more jobs. A job is one change with one purpose, kept in its own folder with a seal (see "Seals each change"). The plugin also starts for a resume or a handoff, for the words "full protocol", and when a chat with a cloud workspace sends files to your computer. Such a chat also starts the plugin for each change of your files while `linked_apply` is not `auto`. You set the two cutoffs with `route_min_tool_calls` and `route_min_files`. With `route: always`, small work also gets a task record.
 - **Records each step.** Each task has a "next step" line that a new session can start from, and a list of approaches that failed.
 - **Seals each change.** A job holds the full new files, their fingerprints, and a completion code. A damaged or half-made job cannot pass.
-- **Applies with backups.** The helper script checks that your files did not change in the meantime, saves a backup, copies the new files, and can roll the change back. To undo an applied job, ask Claude to roll it back.
+- **Applies with backups.** The helper script checks that your files did not change in the meantime, saves a backup, copies the new files, and can roll the change back. The backup of a finished job stays, so that you can undo it later.
 - **Is not a memory.** A chat reads only the records of the project that you name or work in. When you ask what is open and name no project, it lists only project names, and asks you which one. A thing that each chat must know belongs in your instructions to Claude in the app settings (setup step 2). The file `PREFERENCES.md` of this plugin holds only the settings of the plugin.
 - **Keeps tests honest.** Claude does not delete, skip or weaken a failing test to make the tests pass. The helper script enforces one part of this rule: it refuses a job that deletes a test file without your yes, one file at a time. It names each changed test file for the review. It cannot see a test that is weakened inside a file (see "Limits that you must know"). Each new or changed test must be shown to fail without the change and to pass with it. Each test must measure what its name says, at the place where a failure would show, and protect a goal of your project. A test of a safety guard attacks only stand-ins in its own temporary folder, so a failure cannot harm real files.
 - **Keeps the task list true.** At the end of each reply, Claude reads the task list (the Progress list in the app). It marks a task done only when the work is done and checked, keeps open work open, and removes tasks that are no longer needed.
@@ -49,6 +50,7 @@ You work as usual. These phrases have a fixed meaning:
 
 | You say | Claude does |
 |---|---|
+| `undo the last change` | Puts back the files of the last small edit or finished job |
 | `resume the handoff` | Continues the jobs of a project that wait: work that another chat prepared or started |
 | `resume the prompt` | Continues a task that stopped before it finished: the work of one of your requests |
 | `what was in progress?` | Reports open work and changes nothing |
@@ -67,19 +69,27 @@ The file `Durable-Dispatch/PREFERENCES.md` on your computer holds one line for e
 - `ddctl prefs --classes` says for each setting if the script enforces it or signals it. The column "Class" below gives the same: `enforced` means that the script refuses or changes an action by the value, and `signaled` means that the script prints a line or a number from it and Claude must obey. Since 1.15.0 no setting is only text in a skill.
 - `ddctl prefs set <name> <value>` changes one setting. It refuses a value that is not an option, keeps your comments, and records the change in `PREFERENCES-LOG.md`.
 
+**The 5 settings that matter most.** Most people change nothing else.
+
 | Preference | Default | What it does | Class |
 |---|---|---|---|
+| `mode` | eco | eco (no parallel workers), normal (up to 4), fast (up to 8), or auto: auto picks one of the three for each task. A parallel worker is one more Claude session that does a part of a task at the same time. Each worker uses your usage | signaled |
+| `max_prompt_hours` | 4 | The longest time that the work of one prompt runs, in whole hours from 1 to 168. A continuous run stops at this limit | signaled |
+| `worker_token_limit` | 500000 | Tokens, or none. A small worker job uses about 100,000. The most tokens that the workers of one chat session use in all. Claude adds the count of each finished worker with `ddctl tokens` | enforced |
+| `linked_apply` | ask | ask, auto or never: can a chat with a cloud workspace change project files on your computer. A chat from the message box of the Claude app is such a chat when your folders are connected. ask: Claude asks one time for each task. With ask and never, such a chat starts the plugin also for small work | enforced |
 | `plan` | unknown | Your Claude plan: pro, max5, max20, ultra, team-standard, team-premium, enterprise-standard, enterprise-premium or unknown. It decides if Claude can use Fable, the most costly model. With unknown, Claude works as on pro, so write your plan here if it includes Fable. | signaled |
+
+**The other 24 settings.** The defaults fit most people.
+
+| Preference | Default | What it does | Class |
+|---|---|---|---|
 | `fable` | ask | never, ask or auto: use of the Fable model, the most costly one. On a plan that does not include Fable, or with plan unknown, Claude uses Opus and never asks | signaled |
 | `opus_effort` | auto | auto, medium, high, xhigh or max: how hard a worker on the Opus model thinks. auto is medium for complex work, and high for security work and the hardest work. xhigh is Extra in the app. More effort uses more of your limit | signaled |
-| `mode` | eco | eco (no parallel workers), normal (up to 4), fast (up to 8), or auto: auto picks one of the three for each task. A parallel worker is one more Claude session that does a part of a task at the same time. Each worker uses your usage | signaled |
 | `max_workers` | 4 | Your limit for parallel workers in one chat session. When a mode wants more workers than this number, this number wins. The number is a ceiling: Claude uses only the workers that pay off, and a worker waits at most `agent_max_idle_timeout` for its next job. Each chat session has this limit for itself: the workers of other chats do not count | signaled |
-| `worker_token_limit` | 500000 | Tokens, or none. A small worker job uses about 100,000. The most tokens that the workers of one chat session use in all. Claude adds the count of each finished worker with `ddctl tokens` | enforced |
 | `exceed_worker_token_limit` | ask | ask or stop: at `worker_token_limit`, ask makes Claude ask you before it starts another worker, and stop makes the script refuse a new job | enforced |
 | `route` | conditions | conditions or always. conditions: the plugin starts only for large work, a resume or a handoff, "full protocol", a file transfer from a cloud workspace, and when `linked_apply` is not auto. always: also for small work | signaled |
 | `route_min_tool_calls` | 10 | With `route: conditions`, work above this number of tool calls is large work. 10 tool calls are about 20,000 tokens of work, by an estimate from 12 trials | signaled |
 | `route_min_files` | 5 | With `route: conditions`, work that changes more files than this number is large work | signaled |
-| `max_prompt_hours` | 4 | The longest time that the work of one prompt runs, in whole hours from 1 to 168. A continuous run stops at this limit | signaled |
 | `enable_user_prompt_to_override_max_prompt_hours` | on | on or off. on: the hours that a prompt states win, also above `max_prompt_hours`. off: no prompt goes above it. A value that the script cannot read counts as off | enforced |
 | `test_sessions_max` | 0 | The most test sessions that one chat session can start. A test session is a scheduled task that tests the plugin. 0 means off | enforced |
 | `resume_prompt` | on | on: Claude asks one question with the choices Resume, Investigate and Leave it, after an interruption. off: Claude tells you in one line. The script carries the choice: `ddctl index` ends each line for stopped work with `resume: ASK` or `resume: TELL` | signaled |
@@ -88,7 +98,6 @@ The file `Durable-Dispatch/PREFERENCES.md` on your computer holds one line for e
 | `agent_max_running_timeout` | 3600 | Seconds. An agent in the cloud workspace that has run this long saves a handoff package and stops. A new agent continues the work. The script tells the agent to finish its step 240 seconds before this limit, or at 10% of the limit when that is longer. | signaled |
 | `stale_days` | 3 | Open work with no step for this many days is marked STALE | signaled |
 | `project_deletes` | ask | ask or never. ask: Claude asks you for delete permission before a job that deletes a project file. never: the script refuses each such job | enforced |
-| `linked_apply` | ask | ask, auto or never: can a chat with a cloud workspace change project files on your computer. A chat from the message box of the Claude app is such a chat when your folders are connected. ask: Claude asks one time for each task. With ask and never, such a chat starts the plugin also for small work | enforced |
 | `linked_apply_max_files` | 300 | Files, or off. The largest job that such a chat can apply. One command there stops after 180 seconds, so the script refuses a larger job before it changes anything. | enforced |
 | `protected` | `.env*`, key and certificate files, SSH keys, password stores, token files, VPN profiles, `credentials` files, Terraform state | File names that no job can change or delete. A pattern with `/` is compared with the whole path in the project | enforced |
 | `test_patterns` | none | More names of test files and test folders, for projects that do not use the common names. No job deletes such a file without your yes. Example: `checks *_check.sh` | enforced |
@@ -130,9 +139,9 @@ The test suite is not part of the plugin, because many of its broken copies do h
 
 ```
 cd <the source repository>
-bash tests/simulate.sh all          # 1374 checks, in a new temporary folder that is removed at the end
+bash tests/simulate.sh all          # 1424 checks, in a new temporary folder that is removed at the end
 bash tests/probe.sh plugin/skills/durable-dispatch/scripts/ddctl   # 36 probes for old bugs: each must print "no"
-bash tests/mutate.sh all            # 1393 broken copies of ddctl. Run it as root, in a disposable workspace only
+bash tests/mutate.sh all            # 1443 broken copies of ddctl. Run it as root, in a disposable workspace only
 bash tests/coverage.sh              # for each check: is it proven able to fail, and by which standard
 bash tests/selfcheck.sh             # the plugin agrees with itself: skills, README and ddctl
 bash tests/bench.sh 15              # benchmark: commands, their parts, and scaling, each with a 95% margin of error
@@ -152,7 +161,7 @@ Every test must be able to fail and able to pass, measure what its name says, an
 
 **The pin file.** Each project has an empty file `jobs/.pin` in its records. A command that reads the jobs holds this file open until it ends. In a connected folder of the Claude app, each file call under `jobs/` is then about 2 times faster. On one Windows computer with 27 jobs in one of 3 projects, `state` went from 697 to 363 ms, `index` of one project from 661 to 348 ms, `index` of all projects from 921 to 549 ms, and `usage` from 4427 to 2713 ms (median of 5 calls, 3 for `usage`, the two scripts in one folder). An open folder gives no such gain. Small commands such as `timer` do not open the file, because they get no gain. The benchmark in Claude's cloud workspace cannot show this gain: only a timing on your computer can.
 
-**How far the proof goes.** `coverage.sh` measures it. The phases of the suite have 1372 checks. For each of them, a broken copy names that check and makes it fail: this is the strict proof. A check that the suite runs more than one time counts each time, so the number of broken copies can be lower than the number of checks. No check has only the weak proof (a check with the weak proof fails when the script does nothing at all, which does not show that it measures what its name says). No check is without a proof. Each new check gets the strict proof. The count of `simulate.sh all` is 2 higher than the count of the phases: the 2 checks of the random runs are not in this proof.
+**How far the proof goes.** `coverage.sh` measures it. The phases of the suite have 1422 checks. For each of them, a broken copy names that check and makes it fail: this is the strict proof. A check that the suite runs more than one time counts each time, so the number of broken copies can be lower than the number of checks. No check has only the weak proof (a check with the weak proof fails when the script does nothing at all, which does not show that it measures what its name says). No check is without a proof. Each new check gets the strict proof. The count of `simulate.sh all` is 2 higher than the count of the phases: the 2 checks of the random runs are not in this proof.
 
 **Safety.** Many broken copies are built to do real harm, for example to delete a folder through a link, or to run text as a command. Two walls keep that harm inside the test:
 
