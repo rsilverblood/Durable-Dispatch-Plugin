@@ -99,7 +99,7 @@ The full list is in the [user guide](plugin/README.md).
 
 ## How it is built
 
-The plugin is one skill with reference files, and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. An experimental hook and an experimental worker agent are included. The test suite has 1,374 checks. For each check, a script that is broken on purpose proves that the check can fail. The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
+The plugin is one skill with reference files, and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. An experimental hook and an experimental worker agent are included. The test suite has 1,374 checks. For 1,372 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
 
 ## Support
 
