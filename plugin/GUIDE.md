@@ -2,7 +2,7 @@
 
 Durable Dispatch keeps work on your computer safe when a Claude session stops early. A session can stop at a usage limit, a closed app, or a restart. With this plugin, the next session can see what was done, what is left, and how to continue.
 
-Plugin version 2.0.0, with the helper script ddctl 1.21.0. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. macOS is not supported.
+Plugin version 2.0.1, with the helper script ddctl 1.21.0. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. macOS is not supported.
 
 > **Before you use it: some features use a lot more of your plan.** Long runs and parallel agents can raise your usage dramatically. Use them selectively, for work that needs them. This plugin does not suit every project or every chat: for a quick question or a small one-time change, you may not need it.
 
@@ -32,7 +32,7 @@ Plugin version 2.0.0, with the helper script ddctl 1.21.0. The author tested it 
 
 The plugin is one skill. Its reference files are one level below `SKILL.md`, and `SKILL.md` names each of them with the case for reading it. The helper script is `skills/durable-dispatch/scripts/ddctl`.
 
-The plugin has no connectors. Two parts are experimental: the hook `hooks/no-forced-claim.sh` stops Claude from running a forced claim, and the agent `dd-worker` does one job from its ticket. Claude Code loads them, and so does a chat of the Claude app that has a cloud workspace (seen on 2026-12-25). Other kinds of chat can ignore them. The rules of the skill and the script do not depend on them.
+The plugin has no connectors and no hooks. One part is experimental: the agent `dd-worker` does one job from its ticket. Claude Code loads it, and so does a chat of the Claude app that has a cloud workspace. Other kinds of chat can ignore it. The rules of the skill and the script do not depend on it.
 
 ## Setup
 

@@ -2,6 +2,13 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.0.1 (2026-12-25, ddctl 1.21.0): no hook, and a clearer README
+
+- The experimental hook is gone. The skill still says that only the user runs a forced claim, and the script still asks for a reason. Without a hook, the plugin runs no command of its own before a tool call.
+- The README says more clearly what the plugin does: work that continues after a stop, long runs, and undo.
+- `plugin.json` has an icon and the links to the guide, the support page and the privacy text.
+- The script did not change.
+
 ## 2.0.0 (2026-12-25, ddctl 1.21.0): the first public release
 
 - The plugin has a short `README.md`. The full user guide is now `GUIDE.md`. New: `PRIVACY.md`, which says what the plugin stores and where.

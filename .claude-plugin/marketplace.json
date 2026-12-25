@@ -1,6 +1,6 @@
 {
   "name": "durable-dispatch",
-  "description": "Durable Dispatch: resumable, reversible multi-step work with Claude on your computer",
+  "description": "Durable Dispatch: long work with Claude that continues after a stop",
   "owner": {
     "name": "rsilverblood"
   },
@@ -8,7 +8,7 @@
     {
       "name": "durable-dispatch",
       "source": "./plugin",
-      "description": "Keeps multi-step work on your computer resumable and reversible: records each step, seals each change with a completion code, applies it with backups and rollback, and checks each file transfer by its hash."
+      "description": "Continues long work after a stop: writes down each step, so that a new chat or an hourly check can go on. Backs up each larger change, so that Claude can undo it, and checks each file transfer by its hash."
     }
   ]
 }

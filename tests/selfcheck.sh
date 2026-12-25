@@ -123,7 +123,7 @@ checks(){
   miss="$(sed -n 's/^| `\([a-z_]*\)` | \([^|]*\) | .*/\1 | \2/p' "$LISTING" | while IFS= read -r x; do case "$x" in *_*|mode*) grep -q -F "| \`${x%% |*}\` | ${x#*| } |" "$README" || echo "$x";; esac; done
       [ "$(grep -c '^| `[a-z_]*` | ' "$LISTING")" -ge 5 ] || echo "the listing has no settings table"; grep -q "holds $(printf '%s\n' $keys | grep -c .) settings" "$LISTING" || echo "the number of settings is wrong")"
   none "the listing gives the number of settings and the defaults that the README gives" "$miss"
-  miss="$(for x in "hook" "agent" "ddctl" "scheduled task" "no network connection"; do grep -q -F "$x" "$LISTING" || echo "$x"; done
+  miss="$(for x in $([ ! -d "$P/hooks" ] || echo hook) "agent" "ddctl" "scheduled task" "no network connection"; do grep -q -F "$x" "$LISTING" || echo "$x"; done
       [ "$(sed '/^```/,/^```/d' "$LISTING" | wc -w)" -ge 40 ] || echo "fewer than 40 words"; [ -f "$P/LICENSE" ] || echo "no LICENSE")"
   none "the listing says what the plugin runs, and the plugin has a license" "$miss"
 }
