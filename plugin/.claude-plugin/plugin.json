@@ -1,0 +1,17 @@
+{
+  "name": "durable-dispatch",
+  "displayName": "Durable Dispatch",
+  "version": "2.0.0-test.5",
+  "description": "Keeps multi-step work on your computer resumable and reversible: records each step, seals each change with a completion code, applies it with backups and rollback, and checks each file transfer by its hash.",
+  "author": {
+    "name": "rsilverblood"
+  },
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "handoff",
+    "resume",
+    "sessions",
+    "backup",
+    "rollback"
+  ]
+}

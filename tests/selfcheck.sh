@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Self-check: does the plugin agree with itself? The skills, the README and ddctl must name the same commands,
+# options, settings, defaults, versions and numbers. It only reads the plugin. It runs the example lines of the
+# texts with ddctl in a new temporary folder, and deletes that folder. Usage:
+#   bash selfcheck.sh [PLUGIN_DIR]     run the checks (exit 1 when one fails)
+#   bash selfcheck.sh --prove          also prove that each check can fail: plant one defect for each check in a
+#                                      copy of the plugin, and see that this check, by its name, reports it
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PROVE=0; if [ "${1:-}" = --prove ]; then PROVE=1; shift; fi
+# The tests are not part of the plugin: this script is in tests/ of the source repository (or beside plugin/ in a work tree)
+P="${1:-}"; if [ -z "$P" ]; then if [ -d "$HERE/plugin" ]; then P="$HERE/plugin"; else P="$HERE/../plugin"; fi; fi; P="$(cd "$P" && pwd)" || exit 2
+S="$P/skills"; K="$S/durable-dispatch"; DD="$K/scripts/ddctl"; T="$HERE"
+CORE="$K/SKILL.md"; PROTO="$K/references/protocol.md"; DSK="$K/references/install.md"
+README="$P/README.md"; REFS="$(ls "$K"/references/*.md 2>/dev/null | tr '\n' ' ')"
+DOCS="$README $CORE $REFS $(ls "$P"/agents/*.md 2>/dev/null | tr '\n' ' ')"; APPF="$K/references/app-facts.md"
+PASS=0; FAIL=0
+ok(){ PASS=$((PASS+1)); echo "  ok   $1"; }
+bad(){ FAIL=$((FAIL+1)); echo "  FAIL $1${2:+: $2}"; }
+same(){ if [ "$2" = "$3" ] && [ -n "$2" ]; then ok "$1"; else bad "$1" "'$2' is not '$3'"; fi; }       # same NAME A B
+none(){ if [ -z "$2" ]; then ok "$1"; else bad "$1" "$(printf '%s' "$2" | tr '\n' ' ' | cut -c1-200)"; fi; }   # none NAME LIST
+
+examples(){ # examples: each full ddctl example line of the texts runs in a new test folder. It prints the lines that stop for wrong usage
+  local w root proj j=20261124-1530-example ex cmd out
+  w="$(mktemp -d "${TMPDIR:-/tmp}/ddex.XXXXXX")" || return 1; root="$w/Durable-Dispatch"; proj="$w/app"; mkdir -p "$proj"; echo x > "$proj/a.txt"
+  DD_ROOT="$root" bash "$DD" init-root "$root" >/dev/null 2>&1; DD_ROOT="$root" bash "$DD" init app "$proj" >/dev/null 2>&1
+  DD_ROOT="$root" bash "$DD" ticket app "$j" --goal g --scope s --done d --venue either --issuer desktop-t >/dev/null 2>&1
+  DD_ROOT="$root" bash "$DD" task app start desktop-t 30 "example task" >/dev/null 2>&1
+  # A line that ends with the name of a sub-command ("ddctl task <id> start") names the sub-command. It is not a full example.
+  grep -h -o -E '`ddctl [a-z-]+ [^`]*`' $DOCS | grep -v -E ' (start|take|set)`$' | sort -u | while IFS= read -r ex; do
+    cmd="$(printf '%s' "$ex" | sed -E -e 's/^`ddctl //; s/`$//' -e 's/\[[^]]*\]//g' -e "s|<id>|app|g; s|<job>|$j|g; s|<jobs>|$j|g; s|<holder>|desktop-t|g; s|<project folder>|$proj|g" \
+      -e 's/<(minutes|twice your estimate|n|m)>/30/g; s/<chat id>/00000000-0000-4000-8000-000000000000/g; s/<event>/OTHER/g; s/<type>/standard/g; s/<mode>/normal/g; s/<key>/stale_days/g; s/<value>/5/g' \
+      -e 's/"<[^>]*>"/"x"/g; s/<[^>]*>/x/g; s/([A-Za-z0-9_+-]+)(\|[A-Za-z0-9_+-]+)+/\1/g')"
+    out="$(cd "$w" && printf '%s\n' "$cmd" | DD_ROOT="$root" xargs bash "$DD" 2>&1)"
+    case "$out" in *"usage: ddctl"*|*"unknown option"*|*"unknown command"*|*"needs a value"*) printf '%s\n' "$ex";; esac
+  done
+  rm -rf -- "$w"
+}
+checks(){
+  local v cmds keys k x miss
+  # --- versions and the script file ---
+  v="$(sed -n 's/^DDCTL_VERSION=//p' "$DD")"
+  same "the install reference names the version of the script" "$(sed -n 's/^- Version: `ddctl \(.*\)`$/\1/p' "$DSK")" "$v"
+  same "SKILL.md checks for the version of the script" "$(grep -o 'does not print `ddctl [0-9.]*`' "$CORE" | grep -o '[0-9][0-9.]*')" "$v"
+  same "the README names the version of the script" "$(grep -o 'helper script ddctl [0-9]*\.[0-9]*\.[0-9]*' "$README" | grep -o '[0-9][0-9.]*$')" "$v"
+  same "the help text of ddctl names its own version" "$(bash "$DD" help | sed -n '1s/^ddctl \([0-9.]*\):.*/\1/p')" "$v"
+  same "the README names the version of the plugin" "$(grep -o 'Plugin version [0-9][0-9A-Za-z.-]*[0-9A-Za-z]' "$README" | sed 's/^Plugin version //')" "$(sed -n 's/.*"version": "\(.*\)".*/\1/p' "$P/.claude-plugin/plugin.json")"
+  same "the hash in the install reference is the hash of the script" "$(sed -n 's/^- SHA-256 of the file: `\(.*\)`$/\1/p' "$DSK")" "$(sha256sum "$DD" | cut -c1-64)"
+  # Since 2.0.0 the plugin holds the script one time: a second copy (ddctl-source.md up to 1.18.0) can drift from it
+  same "the plugin holds one copy of the script" "$(grep -r -l -E '^DDCTL_VERSION=[0-9.]+$' "$P" | wc -l | tr -d ' ')" 1
+  same "the line count in the install reference is the line count of the script" "$(sed -n 's/^- Size: \([0-9]*\) lines.*/\1/p' "$DSK")" "$(wc -l < "$DD" | tr -d ' ')"
+  # Since 2.0.0-test.2 the size in KB is named once, on the Size line, with the rounding of release.sh (up to 2.0.0-test.1 two
+  # numbers, about 100 KB and about 170 KB, drifted apart)
+  same "the install reference names the size of the script in KB once, and it is right" "$(grep -o -E 'about [0-9]+ KB' "$DSK" | tr '\n' ' ')" "about $(( ($(wc -c < "$DD") + 5000) / 10000 * 10 )) KB "
+  # --- commands, options, settings ---
+  cmds="$(sed -n '/^case "\$CMD" in/,$p' "$DD" | grep -o -E '(^|[ ;(])[a-z-]+\)' | tr -d ' ;()' | sort -u)"
+  miss="$(grep -h -o -E '`ddctl [a-z][a-z-]*' $DOCS | sed 's/^`ddctl //' | sort -u | while read -r x; do printf '%s\n' "$cmds" | grep -qx -- "$x" || echo "$x"; done)"
+  none "each ddctl command that the skills and the README name is a command of ddctl" "$miss"
+  miss="$(grep -h -o -E -- '--[a-z][a-z-]+' $DOCS | sort -u | while read -r x; do grep -q -F -- "$x" "$DD" "$T/simulate.sh" "$T/mutate.sh" "$T/bench.sh" "$T/probe.sh" || echo "$x"; done)"   # not this file: it names a wrong option below
+  none "each option that the skills and the README name is in ddctl or in a test script" "$miss"
+  keys="$(sed -n '/^pref_table(){/,/^PTAB$/p' "$DD" | sed -n 's/^@\([a-z_]*\) .*/\1/p')"
+  miss="$(for k in $keys; do grep -q "^| \`$k\` " "$README" || echo "$k"; done)"
+  none "each setting of ddctl has a row in the README" "$miss"
+  miss="$(for k in $keys; do grep -q "^| \`$k\` " "$PROTO" "$K/references/preferences.md" || echo "$k"; done)"
+  none "each setting of ddctl has a row in the protocol skill" "$miss"
+  miss="$( { sed -n 's/^| `\([a-z_]*\)` | .*/\1/p' "$README"; awk '/^## 11\./{f=1} f' "$PROTO" | sed -n 's/^| `\([a-z_]*\)` | .*/\1/p'; } | sort -u | while read -r x; do printf '%s\n' "$keys" | grep -qx -- "$x" || echo "$x"; done)"
+  none "each setting in the tables of the README and the protocol skill is a setting of ddctl" "$miss"
+  miss="$(sed -n '/^pref_table(){/,/^PTAB$/p' "$DD" | awk '/^@[a-z]/{ r=substr($0,2); k=r; sub(/ .*/,"",k); d=r; sub(/^[^ ]+ /,"",d); sub(/ [^ ]+$/,"",d); sub(/ [^ ]+$/,"",d); print k "\t" d }' | while IFS="$(printf '\t')" read -r k x; do
+      [ "$k" = protected ] && continue; grep -q "^| \`$k\` | $x |" "$README" || echo "$k=$x"; done)"
+  none "each default in the README is the default of ddctl" "$miss"
+  # --- lines, codes, events, references ---
+  miss="$(for x in OPEN TASK INTERRUPTED_TASK PAUSED_TASK HANDOFF_TASK YIELDED_TASK WAITING_TASK YIELDED_JOB WAITING_JOB STALE SIZE PURGE PURGE_ASK STILL_OVER PREFS RUN RUN_LIMIT; do
+      case "$x" in *_JOB) grep -q -F '}_JOB ' "$DD" && grep -q -F "${x%_JOB}" "$DD" || echo "$x is not in ddctl";; *) grep -q -F "$x" "$DD" || echo "$x is not in ddctl";; esac
+      grep -q "\`$x" "$CORE" || echo "$x has no row"; done)"
+  none "each kind of index line is in ddctl and in the table of the core skill" "$miss"
+  # Since 2.0.0-test.3: the lines of ddctl monitor, and the line kinds of a run, each with a row in the table of long-runs.md
+  miss="$(for x in RUN_OK RUN_WAITING RESUME_DUE RUN_LIMIT RUN_DONE RUN_ENDED RUN_NONE WATCHDOG_DUE WATCHDOG_STALE WATCHDOG_DELETE MONITOR_RESTARTED; do
+      grep -q -F "$x:" "$DD" || echo "$x is not in ddctl"; grep -q "^| \`$x\` |" "$K/references/long-runs.md" || echo "$x has no row"; done)"
+  none "each line of ddctl monitor is in ddctl and has a row in the long-run reference" "$miss"
+  miss="$(for x in $(sed -n 's/^RESULT_EVENTS="\(.*\)"$/\1/p' "$DD"); do grep -q "^| \`$x\` |" "$CORE" || echo "$x"; done)"
+  none "each result event of ddctl has a row in the core skill" "$miss"
+  miss="$(for x in $(grep -o -E '(exit|return) [1-7]([^0-9]|$)' "$DD" | grep -o '[1-7]' | sort -u); do grep -q "Exit codes:.* $x " "$CORE" || echo "exit $x"; done)"
+  none "each exit code of ddctl is in the list of SKILL.md" "$miss"
+  miss="$(grep -h -o -E 'SKILL\.md`, "[^"]+"' $DOCS | sort -u | sed 's/^SKILL\.md`, "//; s/"$//' | while IFS= read -r x; do grep -q -E "^(#+ |\*\*|- \*\*)$x" "$CORE" || echo "$x"; done)"
+  none "each part of SKILL.md that another text cites exists" "$miss"
+  miss="$(grep -h -o -E 'protocol\.md`, section [0-9]+' $DOCS | grep -o '[0-9]*$' | sort -u | while read -r x; do grep -q "^## $x\. " "$PROTO" || echo "section $x"; done)"
+  none "each section of protocol.md that another text cites exists" "$miss"
+  miss="$(grep -h -o -E '`(tests|scripts|references|hooks|agents)/[A-Za-z0-9._-]+' $DOCS | tr -d '`' | sort -u | while read -r x; do
+      case "$x" in tests/*) [ -e "$T/${x#tests/}" ] || echo "$x";; hooks/*|agents/*) [ -e "$P/$x" ] || echo "$x";; *) ls "$S"/*/"$x" >/dev/null 2>&1 || echo "$x";; esac; done)"
+  none "each file that the skills and the README name exists" "$miss"
+  miss="$(for x in "$S"/*/SKILL.md; do k="$(sed -n '2s/^name: //p' "$x")"; [ "$k" = "$(basename "$(dirname "$x")")" ] || echo "$x"; done)"
+  none "each skill has the name of its folder" "$miss"
+  # --- numbers ---
+  same "the README and the install reference give the same number of checks" "$(grep -o '# [0-9]* checks' "$README" | grep -o '[0-9]*')" "$(grep -o 'runs [0-9]* checks' "$DSK" | grep -o '[0-9]*')"
+  x="$(grep -c -E '^phase[0-9]+ ~~ ' "$T/mutate.sh")"
+  same "the README gives the number of broken copies in mutate.sh" "$(grep -o '# [0-9]* broken copies' "$README" | grep -o '[0-9]*')" "$x"
+  same "the install reference gives the number of broken copies in mutate.sh" "$(grep -o 'breaks [0-9]* copies' "$DSK" | grep -o '[0-9]*')" "$x"
+  miss="$(for x in durable-dispatch:SKILL.md references/protocol.md:references/protocol.md; do k="$(( ($(wc -c < "$K/${x#*:}") + 512) / 1024 ))"
+      grep -q "^| \`${x%%:*}\` | .* | about $k KB" "$README" || echo "${x%%:*} is about $k KB"; done)"
+  none "the README gives the size of each skill" "$miss"
+  # --- the script and the texts keep their own rules ---
+  # A time format %(...)T of printf (bash 4.2) is allowed only on a line with its own guard [ -n "$PT" ]: PT is set for bash 4.2 and later only.
+  miss="$(grep -n -E '\$\{[A-Za-z_0-9]+(,,|\^\^|@[A-Za-z])|declare -A|local -A|mapfile|readarray|wait -n|coproc |\|&|&>>|;;&|;&$|EPOCH(SECONDS|REALTIME)|globstar|lastpipe|read -[a-z]*[Ni] ' "$DD" | cut -c1-60
+    grep -n -E '%\([^)]*\)T' "$DD" | grep -v -F '[ -n "$PT" ]' | cut -c1-60)"
+  none "ddctl uses no syntax that bash 3.2 lacks (a scan, not a run on bash 3.2)" "$miss"
+  miss="$(for x in $DOCS; do awk '/^```/{c=!c; next} !c' "$x" | sed 's/`[^`]*`//g' | grep -n -i -E "(^|[^a-z])(don't|doesn't|can't|won't|isn't|aren't|it's|that's|you're|we're|they're|let's)([^a-z]|$)|;" | sed "s|^|$(basename "$x"): |" | cut -c1-70; done)"
+  none "the skills and the README hold no contraction and no semicolon outside code" "$miss"
+  none "each ddctl example in the skills and the README runs without a usage error" "$(examples)"
+  # A cap on the size of each text file (2.0.0): text that only grows costs each session that loads it
+  miss="$(for f in "$CORE" $REFS; do case "${f##*/}" in SKILL.md) x=15000;; protocol.md) x=17000;; *) x=14000;; esac; k="$(wc -c < "$f" | tr -d ' ')"
+      [ "$k" -le "$x" ] || echo "${f##*/} has $k bytes, the limit is $x"; done)"
+  none "each skill file is at or below its size limit" "$miss"
+  miss="$(grep -h -o -E '`[^`]*`' $DOCS | tr -d '`' | grep -o -E 'mcp__[A-Za-z_-]+|device_[a-z_]+|get_device_info|[A-Z][a-z]+([A-Z][a-z]+)+' | sort -u | while read -r x; do grep -q -F -- "\`$x\`" "$APPF" 2>/dev/null || echo "$x"; done)"
+  none "each tool of the app that the texts name is in the app facts file" "$miss"
+  x="$(mktemp -d "${TMPDIR:-/tmp}/ddcl.XXXXXX")"; DD_ROOT="$x/Durable-Dispatch" bash "$DD" init-root "$x/Durable-Dispatch" >/dev/null 2>&1
+  miss="$(DD_ROOT="$x/Durable-Dispatch" bash "$DD" prefs --classes 2>/dev/null | { n=0; while read -r k v; do n=$((n+1)); grep -q "^| \`$k\` | .* | $v |\$" "$README" || echo "$k=$v"; done
+      [ "$n" -eq "$(printf '%s\n' $keys | grep -c .)" ] || echo "prefs --classes gives $n lines"; })"; rm -rf -- "$x"
+  none "the README gives the class of each setting as ddctl does" "$miss"
+}
+
+if [ "$PROVE" = 0 ]; then echo "SELF-CHECK of $P"; checks; echo "RESULT: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]; exit; fi
+
+# --prove: one planted defect for each check. Line format: CHECK NAME ~~ FILE (from the plugin folder) ~~ sed program
+DEFECTS="$(cat <<'DEFECTS_END'
+the install reference names the version of the script ~~ skills/durable-dispatch/references/install.md ~~ s/^- Version: `ddctl .*`$/- Version: `ddctl 0.0.1`/
+SKILL.md checks for the version of the script ~~ skills/durable-dispatch/SKILL.md ~~ s/does not print `ddctl [0-9.]*`/does not print `ddctl 0.0.1`/
+the README names the version of the script ~~ README.md ~~ s/helper script ddctl [0-9.]*[0-9]/helper script ddctl 0.0.1/
+the help text of ddctl names its own version ~~ skills/durable-dispatch/scripts/ddctl ~~ s/^ddctl [0-9.]*: helper for/ddctl 0.0.1: helper for/
+the README names the version of the plugin ~~ .claude-plugin/plugin.json ~~ s/"version": "[^"]*"/"version": "0.0.1"/
+the hash in the install reference is the hash of the script ~~ skills/durable-dispatch/scripts/ddctl ~~ $s/$/ /
+the plugin holds one copy of the script ~~ skills/durable-dispatch/references/install.md ~~ $s/$/\nDDCTL_VERSION=0.0.1/
+the line count in the install reference is the line count of the script ~~ skills/durable-dispatch/references/install.md ~~ s/^- Size: [0-9]* lines/- Size: 7 lines/
+the install reference names the size of the script in KB once, and it is right ~~ skills/durable-dispatch/references/install.md ~~ s/it is too large (see "Size" above)/it is about 100 KB/
+each ddctl command that the skills and the README name is a command of ddctl ~~ README.md ~~ $s/$/ Run `ddctl frobnicate` now./
+each option that the skills and the README name is in ddctl or in a test script ~~ skills/durable-dispatch/SKILL.md ~~ $s/$/ Add `--no-such-option`./
+each setting of ddctl has a row in the README ~~ README.md ~~ /^| `stale_days` /d
+each setting of ddctl has a row in the protocol skill ~~ skills/durable-dispatch/references/preferences.md ~~ /^| `route_min_files` /d
+each setting in the tables of the README and the protocol skill is a setting of ddctl ~~ README.md ~~ s/^| `stale_days` /| `stale_weeks` /
+each default in the README is the default of ddctl ~~ README.md ~~ s/^| `stale_days` | 3 |/| `stale_days` | 5 |/
+each kind of index line is in ddctl and in the table of the core skill ~~ skills/durable-dispatch/SKILL.md ~~ s/`PURGE_ASK`/`PURGE-ASK`/
+each line of ddctl monitor is in ddctl and has a row in the long-run reference ~~ skills/durable-dispatch/references/long-runs.md ~~ /^| `WATCHDOG_STALE` |/d
+each result event of ddctl has a row in the core skill ~~ skills/durable-dispatch/SKILL.md ~~ /^| `CORRECTION` |/d
+each exit code of ddctl is in the list of SKILL.md ~~ skills/durable-dispatch/SKILL.md ~~ s/, 7 a time limit is reached/, a time limit is reached/
+each part of SKILL.md that another text cites exists ~~ skills/durable-dispatch/SKILL.md ~~ s/^## Waits$/## Pauses/
+each section of protocol.md that another text cites exists ~~ skills/durable-dispatch/references/protocol.md ~~ s/^## 9\. /## 19. /
+each file that the skills and the README name exists ~~ README.md ~~ $s/$/ See `tests\/no-such-file.sh`./
+each skill has the name of its folder ~~ skills/durable-dispatch/SKILL.md ~~ 2s/^name: .*/name: other-name/
+the README and the install reference give the same number of checks ~~ README.md ~~ s/# [0-9]* checks/# 5 checks/
+the README gives the number of broken copies in mutate.sh ~~ README.md ~~ s/# [0-9]* broken copies/# 5 broken copies/
+the install reference gives the number of broken copies in mutate.sh ~~ skills/durable-dispatch/references/install.md ~~ s/breaks [0-9]* copies/breaks 5 copies/
+the README gives the size of each skill ~~ README.md ~~ s/^\(| `references\/protocol.md` | .* | about \)[0-9]* KB/\1999 KB/
+ddctl uses no syntax that bash 3.2 lacks (a scan, not a run on bash 3.2) ~~ skills/durable-dispatch/scripts/ddctl ~~ $s/$/\nlower(){ echo "${1,,}"; }/
+ddctl uses no syntax that bash 3.2 lacks (a scan, not a run on bash 3.2) ~~ skills/durable-dispatch/scripts/ddctl ~~ $s/$/\nclock2(){ printf -v CLK '%(%s)T' -1; }/
+the skills and the README hold no contraction and no semicolon outside code ~~ README.md ~~ $s/$/ It doesn't matter./
+each ddctl example in the skills and the README runs without a usage error ~~ README.md ~~ $s/$/ Run `ddctl claim <id> <job>` now./
+each skill file is at or below its size limit ~~ skills/durable-dispatch/references/cloud.md ~~ s/^/                                                                                                    /
+each tool of the app that the texts name is in the app facts file ~~ skills/durable-dispatch/SKILL.md ~~ $s/$/ Use `device_teleport` now./
+the README gives the class of each setting as ddctl does ~~ README.md ~~ s/^\(| `stale_days` | .* | \)signaled |$/\1enforced |/
+DEFECTS_END
+)"
+W="$(mktemp -d "${TMPDIR:-/tmp}/ddself.XXXXXX")" || exit 2; trap 'rm -rf -- "$W"' EXIT
+clean="$(bash "$0" "$P")"; printf '%s\n' "$clean" | tail -n 1 | grep -q ', 0 failed$' || { echo "the plugin must pass the self-check first:"; printf '%s\n' "$clean" | grep FAIL; exit 1; }
+total="$(printf '%s\n' "$clean" | grep -c '^  ok   ')"; n=0; caught=0
+while IFS= read -r l; do [ -n "$l" ] || continue; n=$((n+1)); name="${l%% ~~ *}"; l="${l#* ~~ }"; f="${l%% ~~ *}"; prog="${l#* ~~ }"
+  rm -rf "$W/p"; cp -R "$P" "$W/p"; sed -i "$prog" "$W/p/$f"
+  if cmp -s "$P/$f" "$W/p/$f"; then echo "  NOT_PLANTED $name"; continue; fi
+  out="$(bash "$0" "$W/p")"
+  if printf '%s\n' "$out" | grep -q -F "  FAIL $name"; then caught=$((caught+1)); echo "  caught   $name"; else echo "  MISSED   $name"; fi
+done <<< "$DEFECTS"
+missing="$(printf '%s\n' "$clean" | sed -n 's/^  ok   //p' | while IFS= read -r c; do printf '%s\n' "$DEFECTS" | grep -q -F "$c ~~ " || echo "$c"; done)"
+[ -z "$missing" ] || { echo "checks with no planted defect:"; printf '%s\n' "$missing" | sed 's/^/  /'; }
+echo "PROVE: $caught of $n planted defects caught by their named checks. The self-check has $total checks."
+[ "$caught" -eq "$n" ] && [ "$n" -eq "$total" ] && [ -z "$missing" ]

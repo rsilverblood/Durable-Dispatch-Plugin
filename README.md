@@ -1,0 +1,112 @@
+<p align="center"><img src="assets/icon.png" width="128" height="128" alt="Durable Dispatch icon: a job ticket with a seal"></p>
+
+# Durable Dispatch
+
+**A Claude plugin that keeps multi-step work safe when a session stops early.**
+
+A Claude session can stop at a usage limit, a closed app, or a restart. Without a record, the next session starts from zero, or it continues from half-changed files. With Durable Dispatch, the next session sees what is done, what is left, and which approaches failed. Larger changes go in as one sealed piece, with a backup and a rollback.
+
+> **Pre-release.** Version 2.0.0-test.5. The author tested it on one Windows computer. No other person has used it yet. Read "Limits" before you install it.
+
+> **Before you use it: some features use a lot more of your plan.** Long runs and parallel agents can raise your usage dramatically. Use them selectively, for work that needs them. This plugin does not suit every project or every chat: for a quick question or a small one-time change, you may not need it.
+
+## What you get
+
+- **Work that continues.** Each larger task has a written next step. A new chat can start from it.
+- **Changes that you can undo.** The plugin checks that your files did not change in the meantime, saves a backup, writes the new files, and compares each one with its fingerprint.
+- **Low cost for small work.** Questions and small edits run with no records.
+- **Honest tests.** The plugin refuses a job that deletes a test file without your yes.
+- **Long runs.** You can say "run this for 3 days". An hourly scheduled task continues the work when its session stopped.
+- **Your limits.** You set the hours, the number of parallel workers, their tokens and the models. The defaults fit the $20 Pro plan.
+
+## Requirements
+
+- The Claude desktop app on Windows. macOS is not supported.
+- A folder named `Durable-Dispatch` in your home folder, connected to your chats.
+- No other software.
+
+## Install
+
+1. In the Claude app, open **Plugins**, then **Add**, then **Add marketplace**, and enter `rsilverblood/Durable-Dispatch-Plugin`. Install **Durable Dispatch**.
+2. In **Settings**, add this line to your instructions for Claude: `Use the durable-dispatch skill at the start of every session.`
+3. Create an empty folder named `Durable-Dispatch` in your home folder. In the desktop app, connect it to your chat together with your project folder (the **+** menu, then **Add folder**).
+4. Say: `Set up Durable Dispatch on my computer.`
+
+In Claude Code:
+
+```
+/plugin marketplace add rsilverblood/Durable-Dispatch-Plugin
+/plugin install durable-dispatch@durable-dispatch
+```
+
+If your plan includes Fable, also say: `Set my plan to max5` (or max20, ultra, team-premium, enterprise-premium). With no plan set, Claude never uses Fable and never asks about it.
+
+## Try it
+
+- `Rename the config module in this project and update every import. Use the full protocol.`
+- `What was in progress in my-app?`
+- `Resume the handoff.`
+- `Work on the failing tests for 3 hours, then stop and tell me what is left.`
+- `Roll back the last job.`
+
+| You say | Claude does |
+|---|---|
+| `resume the handoff` | Continues work that another chat prepared |
+| `resume the prompt` | Continues a task that stopped before it finished |
+| `what was in progress?` | Reports open work and changes nothing |
+| `full protocol` | Uses sealed jobs, also for small work |
+| `no protocol` | Uses none of this for this task |
+
+## Settings
+
+The file `Durable-Dispatch/PREFERENCES.md` holds 29 settings, each with its help text. You can edit it, or ask Claude to change a setting. The ones that matter most:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `mode` | eco | eco: no parallel workers. normal: up to 4. fast: up to 8. auto: Claude picks |
+| `max_prompt_hours` | 4 | The longest time that the work of one prompt runs |
+| `worker_token_limit` | 500000 | Claude asks before the workers of one chat use more tokens |
+| `linked_apply` | ask | Claude asks before a cloud chat changes your project files |
+| `real_world_results` | off | Keeps a local record of when the plugin helped or missed |
+
+The full list is in the [user guide](plugin/README.md).
+
+## What it stores, and where
+
+- Everything is in the folder `Durable-Dispatch` on your computer: the text of your tasks in one line each, the next steps, a log, the settings, the restore points and the jobs. Jobs and restore points hold copies of your project files.
+- The helper script makes no network connection.
+- Claude reads these records during your chats, as it reads your other files. A chat reads only the records of the project that you work in.
+- A long run creates one scheduled task on your Claude account. Claude deletes it when the run ends.
+- To remove all of it, uninstall the plugin and delete the folder.
+
+## Limits
+
+- **Claude follows the skill most of the time, not each time.** In 12 trials with new sessions (2.0.0-test.1), Claude obeyed 120 of 123 rules. The script enforces the most important rules by itself.
+- **Small work has no backup by default.** Say `full protocol`, or set `route: always`.
+- **Long runs are new.** They passed the test suite, but no live run of several days was done yet. They need your computer to be on.
+- **The check for secrets is simple.** It can miss a key with an unusual shape.
+- **The Claude app can change**, and a change can break a part of the plugin.
+
+## If something goes wrong
+
+| Problem | What to do |
+|---|---|
+| Claude does not use the plugin | Check the line in your instructions (Install, step 2) |
+| Claude cannot find the folder | Connect `Durable-Dispatch` to the chat, with the computer on |
+| Work stopped halfway | Say `what was in progress?`, then `resume the prompt` |
+| `RUN_LIMIT` | The work reached its hours. Tell Claude to continue, or raise `max_prompt_hours` |
+| A setting has no effect | Say `Check my Durable Dispatch settings` |
+
+## How it is built
+
+The plugin is one skill with reference files, and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. An experimental hook and an experimental worker agent are included. The test suite has 1,374 checks. For each check, a script that is broken on purpose proves that the check can fail. The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
+
+## Support
+
+Report a problem in **Issues**. The author does not promise an answer or an update.
+
+## License
+
+Copyright (C) 2026 rsilverblood. Free software under the GNU General Public License, version 3 only (GPL-3.0-only), with the additional terms in [NOTICE.md](NOTICE.md). You may use it for any purpose, also at work. Changed versions keep the same license, name the original author and say what changed. There is no warranty. The full text is in [LICENSE](LICENSE).
+
+Durable Dispatch is an independent project. It is not made or endorsed by Anthropic.

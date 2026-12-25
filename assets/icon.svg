@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Durable Dispatch icon: a job ticket with a seal">
+  <title>Durable Dispatch</title>
+  <rect width="512" height="512" rx="112" fill="#17233B"/>
+  <!-- the job ticket: a card with one notch at each side -->
+  <path fill="#F4F1E8" d="M132 112h248a28 28 0 0 1 28 28v82a34 34 0 0 0 0 68v82a28 28 0 0 1-28 28H132a28 28 0 0 1-28-28v-82a34 34 0 0 0 0-68v-82a28 28 0 0 1 28-28z"/>
+  <!-- the records: a step that is done, and the next step -->
+  <rect x="164" y="168" width="184" height="26" rx="13" fill="#17233B"/>
+  <rect x="164" y="218" width="128" height="26" rx="13" fill="#17233B" opacity="0.55"/>
+  <!-- the next step: an arrow that points on -->
+  <path fill="none" stroke="#17233B" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" d="M164 318h76M214 288l30 30-30 30"/>
+  <!-- the seal -->
+  <circle cx="352" cy="352" r="92" fill="#17233B"/>
+  <circle cx="352" cy="352" r="74" fill="#E8A33D"/>
+  <path fill="none" stroke="#17233B" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" d="M316 354l26 26 48-54"/>
+</svg>

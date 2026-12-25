@@ -1,0 +1,2266 @@
+#!/usr/bin/env bash
+# ddctl: helper for the durable-dispatch skills. Runs on bash 3.2+ (macOS) and Linux.
+# Run it as: bash <path>/Durable-Dispatch/bin/ddctl <command>. It needs no execute bit.
+# Safety rules built into every command:
+#   - it writes only inside the folder named Durable-Dispatch that holds .ddctl-root;
+#   - it deletes only archived job folders and old snapshots of one project (purge);
+#   - it changes project files only in apply, rollback and restore, and only at
+#     checked relative paths: no "..", no absolute paths, no .git in any letter case,
+#     no path into Durable-Dispatch, no ":" and no name that Windows rewrites, no symlinks out;
+#   - leases, the task record and results are append-only logs. Two sessions that
+#     claim at the same moment get one winner, and a stop cannot leave half a record;
+#   - numbers read from files are checked before use, so file text never runs as code.
+DDCTL_VERSION=1.21.0
+set -u
+export LC_ALL=C
+unset CDPATH
+
+die(){ echo "ddctl: $*" >&2
+  # 1.17.0: a step that ddctl refuses is evidence of what the plugin stopped. One line of codes in AUTO.log, never the text
+  if [ -z "${IN_DIE:-}" ]; then IN_DIE=1; case "$*" in refusing*) auto_once GUARD_REFUSED why=refused cmd="${CMD:-none}";; esac; fi
+  exit 2; }
+# The clock. bash 4.2 and later read and format it with printf: no program and no subshell. One read costs about 16 us,
+# against 1.4 ms with the program date on the user's computer (micro7.sh, 2026-11-30). Older bash uses date. The text is the same.
+case "${BASH_VERSINFO[0]:-0}.${BASH_VERSINFO[1]:-0}" in [5-9].*|[1-9][0-9]*.*|4.[2-9]|4.[1-9][0-9]) PT=1;; *) PT="";; esac
+clock(){ if [ -n "${DD_NOW:-}" ]; then CLK="$DD_NOW"; elif [ -n "$PT" ]; then printf -v CLK '%(%s)T' -1; else CLK="$(date -u +%s)"; fi; }   # -> CLK
+now(){ clock; echo "$CLK"; }
+fmt_epoch(){ if [ -n "$PT" ] && is_num "$1"; then local -x TZ=UTC0; printf '%(%Y-%m-%dT%H:%MZ)T\n' "$1"; else date -u -d "@$1" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%MZ; fi; }
+month_of(){ if [ -n "$PT" ] && is_num "$1"; then local -x TZ=UTC0; printf '%(%Y-%m)T\n' "$1"; else date -u -d "@$1" +%Y-%m 2>/dev/null || date -u -r "$1" +%Y-%m; fi; }
+stamp(){ clock; fmt_epoch "$CLK"; }
+# sha256sum (a C program) first: on Linux, shasum is a Perl script that costs about 15 ms more for each file.
+# The file goes in on standard input, so its name never changes the output (sha256sum escapes some names).
+if command -v sha256sum >/dev/null 2>&1; then H256="sha256sum"; elif command -v shasum >/dev/null 2>&1; then H256="shasum -a 256"; else H256=false; fi   # false: the dispatcher stops each command that needs a hash
+h256(){ local h; h="$( { $H256 < "$1"; } 2>/dev/null )" || h=""; printf '%s\n' "${h%% *}"; }
+hash_or_dash(){ if [ -f "$1" ] && [ ! -L "$1" ]; then h256 "$1"; else echo -; fi; }
+canon_dir(){ (cd -- "$1" 2>/dev/null && pwd -P); }
+# The *_set forms put the result in a variable (H, CANON, LCV, LAST, NONCE, FIELD, LLAST, STATE) and start no
+# extra process. Loops over many files or jobs use them, because one process start costs 1 to 2 ms.
+h256_set(){ H="$( { $H256 < "$1"; } 2>/dev/null )" || H=""; H="${H%% *}"; }
+hash_or_dash_set(){ if [ -f "$1" ] && [ ! -L "$1" ]; then h256_set "$1"; else H=-; fi; }
+canon_set(){ CANON="$(cd -- "$1" 2>/dev/null && pwd -P)"; }
+last_line(){ # last_line FILE -> LAST: the last line, as tail -n 1 gives it ("" when there is no file)
+  LAST=""; [ -f "$1" ] || return 0; local l n=0
+  while IFS= read -r l || [ -n "$l" ]; do LAST="$l"; n=$((n+1)); [ "$n" -lt 200 ] || { LAST="$(tail -n 1 "$1")"; return 0; }; done < "$1"; }
+field_set(){ # field_set FILE "Name: " -> FIELD: the rest of the first line that starts with that text
+  FIELD=""; [ -f "$1" ] || return 0; local l
+  while IFS= read -r l || [ -n "$l" ]; do case "$l" in "$2"*) FIELD="${l:${#2}}"; return 0;; esac; done < "$1"; }
+is_num(){ case "$1" in ''|*[!0-9]*|0?*) return 1;; esac; [ "${#1}" -le 12 ]; }   # no leading zero: the shell would read it as octal
+num(){ if is_num "$1"; then echo "$1"; else echo "${2:-0}"; fi; }   # num TEXT [DEFAULT]
+copy_file(){ cp -p -- "$1" "$2" 2>/dev/null || cp -- "$1" "$2"; }   # some folders cannot keep file times
+flat(){ printf '%s' "$1" | tr '\n\r' '  '; }
+crashpoint(){ if [ "${DD_CRASH_AT:-}" = "$1" ]; then echo "ddctl: simulated crash at $1" >&2; exit 99; fi; }
+is_hex64(){ case "$1" in ''|*[!0-9a-f]*) return 1;; esac; [ "${#1}" -eq 64 ]; }
+is_hex32(){ case "$1" in ''|*[!0-9a-f]*) return 1;; esac; [ "${#1}" -eq 32 ]; }
+
+LC_UP=ABCDEFGHIJKLMNOPQRSTUVWXYZ; LC_LOW=abcdefghijklmnopqrstuvwxyz
+lc_set(){ # lc_set TEXT: TEXT in small letters (A to Z only) in LCV. It starts no other program: one step for each capital letter
+  local s="$1" o="" pre c t
+  while :; do case "$s" in *[A-Z]*) ;; *) break;; esac
+    pre="${s%%[A-Z]*}"; c="${s:${#pre}:1}"; t="${LC_UP%%"$c"*}"; o="$o$pre${LC_LOW:${#t}:1}"; s="${s:$((${#pre}+1))}"; done
+  LCV="$o$s"; }
+lc(){ lc_set "$1"; printf '%s' "$LCV"; }
+ROOT=""; ROOT_LC=""
+find_root(){
+  local r="${DD_ROOT:-$(dirname "$0")/..}"
+  r="$(canon_dir "$r")" || die "handoff root not found"
+  [ "$r" != "/" ] || die "refusing root /"
+  [ "${r##*/}" = "Durable-Dispatch" ] || die "refusing: the root must be a folder named Durable-Dispatch, not $r"
+  ROOT="$r"; ROOT_LC="$(lc "$r")"
+}
+need_marker(){ [ -f "$ROOT/.ddctl-root" ] || die "refusing: $ROOT has no .ddctl-root marker; run ddctl init-root"; }
+
+one_line(){ case "$1" in *[[:cntrl:]]*) return 1;; esac; }
+valid_pid(){ case "$1" in ''|*[[:cntrl:]]*|[!a-z0-9]*|*[!a-z0-9._-]*) die "bad project id: $1 (use a-z, 0-9, dot, dash)";; esac
+  [ "${#1}" -le 64 ] || die "bad project id: $1 (use a-z, 0-9, dot, dash)"; }
+valid_job(){ local r   # 8 digits, a dash, 4 digits, a dash, then 1 to 61 characters of a-z, 0-9 and dash that start with a letter or digit
+  case "$1" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]-[a-z0-9]*) r="${1:14}";; *) die "bad job name: $1";; esac
+  case "$r" in *[!a-z0-9-]*) die "bad job name: $1";; esac; [ "${#r}" -le 61 ] || die "bad job name: $1"; }
+valid_holder(){ case "$1" in ''|*[[:cntrl:]]*|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) die "bad holder name: $1 (use letters, digits, dot, dash)";; esac
+  [ "${#1}" -le 64 ] || die "bad holder name: $1 (use letters, digits, dot, dash)"; }
+valid_min(){ is_num "$1" && [ "${#1}" -le 5 ] || die "minutes must be a number"; }
+PD(){ echo "$ROOT/projects/$1"; }
+JD(){ echo "$ROOT/projects/$1/jobs/$2"; }
+
+# in_root PATH: PATH's parent resolves inside ROOT, and PATH is not a symlink.
+in_root(){
+  local p="$1" par cp
+  case "$p" in *$'\n'*) return 1;; esac
+  [ -L "$p" ] && return 1
+  case "$p" in */*) par="${p%/*}"; [ -n "$par" ] || par=/;; *) par=.;; esac
+  canon_set "$par" || return 1; cp="$CANON"
+  case "$cp/" in "$ROOT"/*) return 0;; esac
+  return 1
+}
+mkd(){ # mkd DIR: check the nearest existing ancestor BEFORE creating anything
+  local p="$1" anc ca
+  case "$p" in "$ROOT"/*) ;; *) die "refusing mkdir outside root: $p";; esac
+  case "/$p/" in */../*|*/./*) die "refusing path with . or ..: $p";; esac
+  anc="$p"; while [ ! -e "$anc" ] && [ ! -L "$anc" ]; do anc="${anc%/*}"; [ -n "$anc" ] || anc=/; done
+  canon_set "$anc" || die "refusing: $anc is not a folder"; ca="$CANON"
+  case "$ca/" in "$ROOT"/*) ;; *) die "refusing: $p resolves outside root";; esac
+  [ "$anc" = "$p" ] && [ -d "$p" ] || mkdir -p -- "$p" || die "mkdir failed: $p"
+}
+inplace_write(){ # inplace_write DEST < content: overwrite DEST in place, then check it
+  local c; c="$(cat; printf x)"; c="${c%x}"
+  printf '%s' "$c" > "$1" || return 1
+  [ "$(cat -- "$1"; printf x)" = "${c}x" ]
+}
+atomic_write(){ # atomic_write DEST < content
+  local dest="$1" tmp; in_root "$dest" || die "refusing write outside handoff root: $dest"
+  # Some computers block deletes in connected folders, and a rename over an existing file
+  # is a delete there. After the first such refusal, .no-replace makes ddctl overwrite in place.
+  if [ -e "$dest" ] && [ -f "$ROOT/.no-replace" ]; then inplace_write "$dest"; return; fi
+  tmp="$dest.tmp.$$"; in_root "$tmp" || die "refusing write outside handoff root: $tmp"
+  cat > "$tmp" || return 1
+  crashpoint write:before-rename
+  mv -f -- "$tmp" "$dest" 2>/dev/null && return 0
+  [ -f "$dest" ] && [ -f "$tmp" ] || return 1
+  cat -- "$tmp" > "$dest" && [ "$(h256 "$tmp")" = "$(h256 "$dest")" ] || return 1
+  [ -f "$ROOT/.no-replace" ] || printf 'This computer blocks replacing a file. ddctl overwrites its own files in place.\n' > "$ROOT/.no-replace"
+}
+excl_write(){ # excl_write DEST < content: create DEST only if it does not exist. One winner in a race.
+  in_root "$1" || die "refusing write outside handoff root: $1"
+  ( set -C; cat > "$1" ) 2>/dev/null
+}
+append_line(){ in_root "$1" || die "refusing write outside handoff root: $1"; printf '%s\n' "$2" >> "$1"; }
+
+# ---------- leases ----------
+# A lease file is an append-only log: "C at until holder token" (claim), "F ..." (forced claim),
+# "R at" (release). A claim counts only if the lease was free at that line, so every reader
+# of the same log names the same winner. Files from ddctl 1.1.0 ("holder:" / "until:") still read.
+lease_read(){ # lease_read FILE -> "holder until token"
+  [ -f "$1" ] || { echo "none 0 -"; return; }
+  awk '$1=="holder:"{lh=$2; next} $1=="until:"{ if(!seen){h=lh; u=$2+0; tk="-"} next }
+       ($1=="C"||$1=="F") && NF==5 { seen=1; if ($1=="F" || u<=$2+0 || h==$4 || h=="" || h=="none") {h=$4; u=$3+0; tk=$5} next }
+       $1=="R"{ seen=1; h="none"; u=0; tk="-"; next }
+       END{ if(h=="")h="none"; if(tk=="")tk="-"; printf "%s %d %s\n", h, u, tk }' "$1"
+}
+lease_last_set(){ LLAST=0; [ -f "$1" ] || return 0; local a b rest
+  while read -r a b rest || [ -n "$a" ]; do case "$a" in C|F|R) if is_num "$b"; then LLAST="$b"; else LLAST=0; fi;; esac; done < "$1"; }
+lease_last(){ lease_last_set "$1"; echo "$LLAST"; }   # time of the last lease event
+lease_until(){ local s; s="$(lease_read "$1")"; s="${s#* }"; echo "${s%% *}"; }
+lease_holder(){ # lease_holder FILE: prints the holder and returns 0 when the lease is valid now
+  local s h u LAST; [ -f "$1" ] || return 1
+  last_line "$1"; case "$LAST" in "R "*) return 1;; esac      # the log ends with a release: no holder, and no need to read it all
+  s="$(lease_read "$1")"; h="${s%% *}"; u="${s#* }"; u="${u%% *}"
+  [ "$h" != none ] && [ "$u" -gt "$(now)" ] && echo "$h"
+}
+lease_claim(){ # lease_claim FILE HOLDER MINUTES [--force] -> 0 when this call holds the lease
+  local tk="$$.$RANDOM$RANDOM" t s kind=C; t="$(now)"; [ "${4:-}" = --force ] && kind=F
+  append_line "$1" "$kind $t $((t + $3 * 60)) $2 $tk"
+  s="$(lease_read "$1")"; [ "${s##* }" = "$tk" ]
+}
+lease_release(){ if [ -f "$1" ] || [ -n "${2:-}" ]; then append_line "$1" "R $(now)"; fi; }   # lease_release FILE [always]
+# Time limits for agents in a cloud workspace (agent_max_running_timeout, agent_max_idle_timeout).
+# The lease log gives the start of an agent's run: its first claim while it held no valid lease.
+# "W at holder" starts a wait (ddctl wait), and "B at" ends it (the next step). A renew does not end a wait.
+run_start(){ # run_start LEASEFILE HOLDER -> the time the holder's current run started, or 0
+  [ -f "$1" ] || { echo 0; return; }
+  awk -v H="$2" '$1=="holder:"{lh=$2; next} $1=="until:"{ if(!seen){h=lh; u=$2+0} next }
+    ($1=="C"||$1=="F") && NF==5 { seen=1; if ($1=="F" || u<=$2+0 || h==$4 || h=="" || h=="none") {
+        if ($4==H) { if (!(h==H && u>$2+0)) s=$2+0 } else s=0; h=$4; u=$3+0 } next }
+    $1=="R"{ seen=1; h="none"; u=0; s=0; next }
+    END{ printf "%d\n", s+0 }' "$1"
+}
+wait_since(){ # wait_since LEASEFILE HOLDER RUN_START -> the start of the holder's open wait, or 0
+  [ -f "$1" ] || { echo 0; return; }
+  awk -v H="$2" -v S="$3" '$1=="W" && $3==H && $2+0>=S+0 {w=$2+0; next} $1=="B"||$1=="R" {w=0} END{printf "%d\n", w+0}' "$1"
+}
+mark_busy(){ # mark_busy LEASEFILE: a step ends an open wait
+  [ -f "$1" ] || return 0
+  [ "$(awk '$1=="W"||$1=="B"{k=$1} END{print k}' "$1")" = W ] || return 0
+  append_line "$1" "B $(now)"
+}
+claims_of(){ if [ -f "$1" ]; then grep -c -E '^(C|F) ' "$1"; else echo 0; fi; }   # the number of claims in a lease log
+time_of(){ # time_of TEXT -> a time: +90s, +30m, +2h, a time number, or 2026-11-27T15:30Z
+  local v="$1" n
+  case "$v" in
+    +*) n="${v#+}"; case "$n" in *s) n="${n%s}"; is_num "$n" && { echo $(( $(now) + n )); return 0; };; *m) n="${n%m}"; is_num "$n" && { echo $(( $(now) + n * 60 )); return 0; };;
+          *h) n="${n%h}"; is_num "$n" && { echo $(( $(now) + n * 3600 )); return 0; };; esac; return 1;;
+  esac
+  if is_num "$v"; then echo "$v"; return 0; fi
+  date -u -d "$v" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%MZ' "$v" +%s 2>/dev/null
+}
+sealed(){ # sealed PID JOB: 0 when the job has a seal (any exit code) or is archived
+  local d n; d="$(JD "$1" "$2")"; [ -f "$d/TICKET.md" ] || { archived_dir "$1" "$2" >/dev/null; return; }
+  [ -f "$d/RESULT.md" ] && return 0
+  nonce_set "$d" || return 1; n="$NONCE"; local LAST; last_line "$d/MANIFEST.txt"
+  case "$LAST" in "EXIT "[012]" nonce=$n"*) return 0;; esac; return 1
+}
+unmet(){ # unmet FILE PID -> one line for each prerequisite that is not met (after-job, after-time), or for a wait that ddctl cannot check
+  local f="$1" aj at wf; aj="$(task_get "$f" after-job)"; at="$(task_get "$f" after-time)"; wf="$(task_get "$f" wait-for)"
+  case "$aj" in ''|none) ;; *) sealed "$2" "$aj" || echo "job $aj has no seal yet";; esac
+  case "$at" in ''|none) ;; *) [ "$at" -le "$(now)" ] || echo "it is not yet $(fmt_epoch "$at")";; esac
+  case "$aj" in ''|none) case "$at" in ''|none) case "$wf" in ''|none) ;; *) echo "ddctl cannot check this wait: check it before you continue";; esac;; esac;; esac
+}
+yield_open(){ [ -f "$1/YIELD" ] && [ "$(task_get "$1/YIELD" claims)" = "$(claims_of "$1/LEASE")" ]; }   # the last yield is newer than every claim
+waits_line(){ # waits_line FILE PID -> " | waits for: ... | not met: ..."
+  local wf um; wf="$(task_get "$1" wait-for)"; um="$(unmet "$1" "$2" | tr '\n' ';' | sed 's/;$//; s/;/; /g')"
+  case "$wf" in ''|none) ;; *) printf ' | waits for: %s' "$wf";; esac; [ -z "$um" ] || printf ' | not met: %s' "$um"
+}
+yield_args(){ # yield_args ARGS...: --wait-for TEXT, --after-job JOB, --after-time TIME -> sets YW YJ YT, the rest in YREST
+  YW=none; YJ=none; YT=none; YREST=()
+  while [ $# -gt 0 ]; do case "$1" in
+    --wait-for) [ $# -ge 2 ] || die "--wait-for needs a text"; YW="$(flat "$2")"; shift 2;;
+    --after-job) [ $# -ge 2 ] || die "--after-job needs a job name"; valid_job "$2"; YJ="$2"; shift 2;;
+    --after-time) [ $# -ge 2 ] || die "--after-time needs a time"; YT="$(time_of "$2")" || die "--after-time must be +90s, +30m, +2h, a time number or 2026-11-27T15:30Z"; shift 2;;
+    *) YREST[${#YREST[@]}]="$1"; shift;; esac; done
+}
+held(){ # held WHAT HOLDER LEASEFILE [hint]
+  echo "ddctl: $1 is held by $2 until $(fmt_epoch "$(lease_until "$3")")${4:+. If you are $2, add --holder $2}" >&2
+  auto_once GUARD_REFUSED why=held cmd="${CMD:-none}"; exit 4; }
+HOLDER=""; OROOT=""; FORCE=""; ASIS=""; REASON=""; ARGS=()
+split_opts(){ # takes --holder H, --root DIR, --force, --as-is and --reason WHY out of the arguments; the rest go to ARGS
+  HOLDER=""; OROOT=""; FORCE=""; ASIS=""; REASON=""; ARGS=()
+  while [ $# -gt 0 ]; do case "$1" in
+    --holder) [ $# -ge 2 ] || die "--holder needs a name"; valid_holder "$2"; HOLDER="$2"; shift 2;;
+    --root) [ $# -ge 2 ] || die "--root needs a folder"; OROOT="$2"; shift 2;;
+    --force) FORCE=--force; shift;; --as-is) ASIS=1; shift;;
+    --reason) [ $# -ge 2 ] || die "--reason needs a text"; REASON="$(flat "$2")"; shift 2;;
+    *) ARGS[${#ARGS[@]}]="$1"; shift;; esac; done
+}
+# args_ok MAX "SPEC" ARGS...: stop (exit 2) before any change when a command gets an option that it does not know,
+# or more words than it takes. SPEC lists the options: "--x" alone, "--x=" when it takes a value. Builtins only.
+args_ok(){
+  local max="$1" spec=" $2 " n=0; shift 2
+  while [ $# -gt 0 ]; do case "$1" in
+    --*) case "$spec" in *" $1= "*) [ $# -ge 2 ] || die "option $1 needs a value. Nothing was changed"; shift;; *" $1 "*) ;;
+           *) die "unknown option $1 for $CMD (try ddctl help). Nothing was changed";; esac;;
+    *) n=$((n+1));; esac; shift; done
+  [ "$n" -le "$max" ] || die "too many words for $CMD: it takes at most $max. Nothing was changed"
+}
+guard(){ # guard LEASEFILE WHAT: while a lease is valid, only its holder (--holder) may go on
+  local h; h="$(lease_holder "$1")" || return 0
+  [ "$h" = "$HOLDER" ] || held "$2" "$h" "$1" hint
+}
+beat(){ # beat READ_LEASEFILE WRITE_LEASEFILE WHAT: a step by the named holder keeps its lease alive for 30 more minutes
+  local h; [ -n "$HOLDER" ] || return 0
+  [ "$(lease_until "$1")" -lt $(( $(now) + 1800 )) ] || return 0
+  lease_claim "$2" "$HOLDER" 30 || { h="$(lease_holder "$2")" && held "$3" "$h" "$2"; return 0; }
+}
+
+# relpath_ok REL: a plain relative path. Refused: "", ".", ".." parts, control characters,
+# "\" and ":" (Windows), a part that ends with a dot or a space (Windows drops them),
+# .git in any letter case or as git~1 (its short Windows name), a Windows device name (CON, NUL, COM1, aux.txt)
+# and a Windows short name (a "~" and a digit in the last 8 characters before the first dot).
+relpath_ok(){
+  local p="$1" c rest n
+  [ -n "$p" ] || return 1
+  case "$p" in /*|-*|*\\*|*:*|*[[:cntrl:]]*) return 1;; esac
+  rest="$p/"
+  while [ -n "$rest" ]; do c="${rest%%/*}"; rest="${rest#*/}"
+    case "$c" in ''|.|..|*.|*' ') return 1;; esac
+  done
+  # .git in any letter case. macOS ignores some non-ASCII characters in a name, so a path with a character
+  # outside the plain set below goes through tr, which takes those characters out. A plain path starts no process.
+  case "$p" in
+    *[!A-Za-z0-9._/\ +=@,%~-]*) rest="$(printf '%s' "$p" | tr -d '\200-\377')/";;
+    *) rest="$p/";;
+  esac
+  while [ -n "$rest" ]; do n="${rest%%/*}"; rest="${rest#*/}"
+    case "$n" in .[gG][iI][tT]|[gG][iI][tT]~[0-9]*) return 1;; esac
+    c="${n%%.*}"   # Windows: a device name, with or without an extension, and a short name (ENV~1, PROGRA~1.TXT)
+    case "$c" in [cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][1-9]|[lL][pP][tT][1-9]) return 1;; esac
+    [ "${#c}" -le 8 ] || c="${c:$((${#c} - 8))}"; case "$c" in *~[0-9]*) return 1;; esac
+  done
+}
+# proj_ok BASE REL: REL is a safe target inside canonical project root BASE.
+proj_ok(){
+  local base="$1" rel="$2" p anc ca
+  relpath_ok "$rel" || return 1
+  p="$base/$rel"; [ -L "$p" ] && return 1
+  anc="${p%/*}"
+  while [ ! -d "$anc" ]; do anc="${anc%/*}"; [ -n "$anc" ] || anc=/; done
+  canon_set "$anc" || return 1; ca="$CANON"
+  case "$ca/" in "$base"/*) ;; *) return 1;; esac
+  in_handoff "$ca/" && return 1      # never a target inside the handoff folder, in any letter case
+  in_handoff "$p/" && return 1
+  return 0
+}
+in_handoff(){ # in_handoff PATH/: 0 when the path lies in the handoff folder, whatever its letter case
+  local r=1; shopt -s nocasematch; case "$1" in "$ROOT_LC"/*) r=0;; esac; shopt -u nocasematch; return $r; }
+
+# The settings file is read one time for each ddctl command (prefs_load), and pref looks a value up in that text
+# with no process start. A command that writes the file sets PREFS_LOADED=0, so the next pref reads it again.
+PREFS_TXT=""; PREFS_LOADED=0
+RETIRED="resume_ask_percent connector_edits exceed_max_workers mode_type worker_wait_seconds worker_wait_minutes agent_last_step_margin test_sessions"   # no settings since 1.15.0
+pin(){ # pin PROJECT_ID: hold the file jobs/.pin of the project open (file number 7) until this command ends.
+  # In a connected folder of the Claude app, each file call under projects/ID/jobs is then about 2 times faster:
+  # "state" of 27 jobs went from 750 to 390 ms on one Windows computer. An open folder gives no such gain, an open file does.
+  # The file is empty, and ddctl never renames or deletes it, so the open file blocks no move of a job folder.
+  case "${1:-}" in ''|.*|*[!a-z0-9._-]*) return 0;; esac
+  local f="$ROOT/projects/$1/jobs/.pin"; [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ] || return 0
+  exec 7< "$f" || :; }
+pin_make(){ # pin_make PROJECT_DIR: make the pin file of a project when it is not there
+  local f="${1%/}/jobs/.pin"; [ -d "${1%/}/jobs" ] || return 0; [ -e "$f" ] || [ -L "$f" ] || { in_root "$f" && : > "$f"; } || :; }
+prefs_noread(){ # a settings file that this user cannot read: say so, then the defaults are in use
+  [ -f "$ROOT/PREFERENCES.md" ] && [ ! -r "$ROOT/PREFERENCES.md" ] || return 1
+  echo "ddctl: note: PREFERENCES.md has no read right for this user, so ddctl uses the default of each setting. Give the file its read right back" >&2; return 0; }
+prefs_load(){ PREFS_LOADED=1; PREFS_TXT=""; [ -f "$ROOT/PREFERENCES.md" ] || return 0; prefs_noread && return 0
+  PREFS_TXT="$(tr -d '\r' < "$ROOT/PREFERENCES.md" | grep -E '^[a-z_]+:')"; return 0; }
+pref(){ # pref KEY DEFAULT: the first line of the key counts. Text after # is the comment of the user
+  local v="" x
+  [ "$PREFS_LOADED" = 1 ] || prefs_load
+  x=$'\n'"$PREFS_TXT"
+  case "$x" in *$'\n'"$1:"*) v="${x#*$'\n'"$1":}"; v="${v%%$'\n'*}"; v="${v%%#*}"
+    v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}";; esac
+  if [ -n "$v" ]; then echo "$v"; else echo "$2"; fi
+}
+purge_days(){ local v; v="$(pref auto_purge_days 90)"; if is_num "$v" && [ "$v" -ge 1 ] && [ "$v" -le 36500 ]; then echo "$v"; else echo off; fi; }   # a whole number from 1 to 36500, else off
+bytes_of(){
+  local n u; n="$(printf '%s' "$1" | sed 's/[^0-9].*//')"; u="$(printf '%s' "$1" | sed 's/^[0-9]*//' | tr 'a-z' 'A-Z' | tr -d ' ')"
+  case "$n" in ''|*[!0]*) ;; *) n="";; esac   # 0 bytes is no limit that a user wants: the default
+  [ -n "$n" ] || { echo 1073741824; return; }
+  case "$u" in ''|B) echo "$n";; K|KB) echo $((n*1024));; M|MB) echo $((n*1048576));; G|GB) echo $((n*1073741824));; *) echo 1073741824;; esac
+}
+human(){ awk -v b="$1" 'BEGIN{ if (b>=1073741824) printf "%.1f GB", b/1073741824; else if (b>=1048576) printf "%.1f MB", b/1048576; else printf "%d KB", b/1024 }'; }
+dir_bytes(){ local k; k="$(du -sk "$1" 2>/dev/null | cut -f1)"; echo $(( ${k:-0} * 1024 )); }
+# The measure of dir_bytes opens every file of the records. On some computers that takes 3 seconds for 400 files. So index
+# keeps the size of a project for 24 hours in SIZE.CACHE ("bytes time"). usage and purge measure again and write it.
+size_put(){ printf '%s %s\n' "$2" "$3" | atomic_write "${1%/}/SIZE.CACHE" 2>/dev/null || :; }   # size_put PROJECT_DIR BYTES NOW
+size_get(){ # size_get PROJECT_DIR NOW -> B: the size of the records, from the record when it is younger than 24 hours
+  local cb="" ct="" f="${1%/}/SIZE.CACHE"; B=""
+  if [ -f "$f" ] && [ ! -L "$f" ] && read -r cb ct < "$f" && is_num "$cb" && is_num "$ct" && [ "${#cb}" -le 15 ] && [ "${#ct}" -le 12 ] && [ "$2" -ge "$ct" ] && [ $(( $2 - ct )) -lt 86400 ]; then B="$cb"; return 0; fi
+  B="$(dir_bytes "$1")"; size_put "$1" "$B" "$2"; }
+secs_of(){ # secs_of VALUE DEFAULT [LO HI] -> a whole number of seconds from LO to HI (60 to 86400), else DEFAULT
+  if is_num "$1" && [ "$1" -ge "${3:-60}" ] && [ "$1" -le "${4:-86400}" ]; then echo "$1"; else echo "$2"; fi; }
+cap_of(){ # cap_of KEY DEFAULT [LO HI] -> seconds, with a note on stderr when the file holds a value that ddctl cannot read
+  local raw; raw="$(pref "$1" "$2")"
+  if [ "$(secs_of "$raw" x "${3:-60}" "${4:-86400}")" = x ]; then echo "ddctl: note: $1 is \"$raw\" in PREFERENCES.md, which is not a whole number of seconds from ${3:-60} to ${4:-86400}. Using the default, $2" >&2; echo "$2"; else echo "$raw"; fi; }
+fmt_dur(){ local t="$1"; if [ "$t" -ge 3600 ]; then printf '%dh%02dm%02ds' $((t/3600)) $((t%3600/60)) $((t%60)); else printf '%dm%02ds' $((t/60)) $((t%60)); fi; }
+# A test that fails tells the truth about the code. A job that deletes a test file needs the user's yes,
+# recorded in the ticket (--allow-test-delete), so that no session deletes a failing test to make the tests pass.
+is_test_path(){ # is_test_path REL: 0 when the file looks like a test, or lies in a test folder
+  local low rest c pat base="${1##*/}"; lc_set "$1"; low="$LCV"; rest="$low/"
+  while [ -n "$rest" ]; do c="${rest%%/*}"; rest="${rest#*/}"; [ -n "$rest" ] || break   # folders only
+    case "$c" in test|tests|__tests__|spec|specs|testing) return 0;; esac; done
+  case "${low##*/}" in test|tests|test.*|tests.*|test_*|test-*|*_test|*_test.*|*_tests.*|*-test.*|*-tests.*|*.test.*|*.tests.*|*.spec.*|*_spec.*|*-spec.*|conftest.py) return 0;; esac
+  case "$base" in *Test.*|*Tests.*|*TestCase.*|*IT.java|*IT.kt) return 0;; esac
+  # the user's own test names (test_patterns in PREFERENCES.md): a name matches a file or a folder at any place in the path,
+  # a pattern with "/" matches the whole path
+  if [ "$TPAT_SET" = 0 ]; then lc_set "$(pref test_patterns none)"; TPAT="$LCV"; TPAT_SET=1; fi
+  case "$TPAT" in ''|none) return 1;; esac
+  rest="$low/"; set -f
+  while [ -n "$rest" ]; do c="${rest%%/*}"; rest="${rest#*/}"
+    # shellcheck disable=SC2254
+    for pat in $TPAT; do case "$pat" in */*) case "$low" in $pat) set +f; return 0;; esac;; *) case "$c" in $pat) set +f; return 0;; esac;; esac; done
+  done; set +f; return 1
+}
+TPAT=""; TPAT_SET=0
+
+PROT=""; PROT_SET=0
+is_protected(){ # is_protected REL: 0 when a part of the path matches a name in the "protected" preference (a pattern with "/": the whole path)
+  local pat c rest
+  if [ "$PROT_SET" = 0 ]; then PROT="$(lc "$(pref protected '.env* *.pem *.key *.p12 *.pfx *.jks *.keystore *.kdbx *.ppk *.ovpn id_rsa* id_dsa* id_ecdsa* id_ed25519* .netrc .npmrc .pypirc .git-credentials .htpasswd credentials credentials.json *.tfstate*')")"; PROT_SET=1; fi
+  [ "$PROT" != none ] || return 1
+  lc_set "$1"; rest="$LCV/"; set -f
+  while [ -n "$rest" ]; do c="${rest%%/*}"; rest="${rest#*/}"
+    # shellcheck disable=SC2254
+    for pat in $PROT; do case "$pat" in */*) case "$LCV" in $pat) set +f; return 0;; esac;; *) case "$c" in $pat) set +f; return 0;; esac;; esac; done
+  done; set +f; return 1
+}
+# Lesson from the softaworks session-handoff skill: check for secrets before a job is sealed.
+# Job files can travel through the chat, so text that looks like a key or password stops the seal.
+secret_scan(){ # secret_scan JOBDIR: prints "file:line" for each hit, never the text itself
+  local f; payload "$1" | while IFS= read -r f; do
+    { grep -I -n -E -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' -e 'AKIA[0-9A-Z]{16}' -e '(^|[^A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{36}' -e 'github_pat_[A-Za-z0-9_]{22,}' \
+        -e '(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' -e 'AIza[0-9A-Za-z_-]{35}' -- "$1/$f"
+      grep -I -n -i -E -e "(password|passwd|secret|api[_-]?key|token)[\"']?[[:space:]]*[:=][[:space:]]*[\"'][A-Za-z0-9+/_=-]{16,}[\"']" -- "$1/$f"
+    } 2>/dev/null | cut -d: -f1 | sort -u -n | head -n 3 | awk -v f="$f" '{print f ":" $0}'
+  done
+}
+nonce_set(){ # nonce_set JOBDIR -> NONCE; fails when the ticket has no good nonce
+  field_set "$1/TICKET.md" "Nonce: "; NONCE="$FIELD"; is_hex32 "$NONCE" || { NONCE=""; return 1; }; }
+nonce_of(){ nonce_set "$1" && echo "$NONCE"; }   # prints the nonce
+archived_dir(){ # archived_dir PID JOB -> the job's folder in the archive
+  local a; for a in "$(PD "$1")"/archive/*/"$2"; do if [ -f "$a/TICKET.md" ] && [ ! -L "$a" ]; then echo "$a"; return 0; fi; done; return 1
+}
+archived_at(){ # archived_at JOBDIR -> when the job was archived, or the best record of when it ended
+  local t; t="$(num "$(cat "$1/ARCHIVED_AT" 2>/dev/null)")"
+  [ "$t" -gt 0 ] || t="$(num "$(tail -n 1 "$1/RESULT.md" 2>/dev/null | sed -n 's/.* finished=\([0-9]*\).*/\1/p')")"
+  [ "$t" -gt 0 ] || t="$(num "$(sed -n 's/^Issued-epoch: //p' "$1/TICKET.md" 2>/dev/null | head -n1)")"
+  [ "$t" -gt 0 ] || t="$(now)"; echo "$t"
+}
+is_paused(){ [ -f "$1/PAUSED" ] && case "$(tail -n 1 "$1/PAUSED")" in paused:*) return 0;; esac; return 1; }
+own_dirs_ok(){ # backup/ and removed/ belong to ddctl: no symlink in them or in their place
+  [ ! -L "$1/backup" ] && [ ! -L "$1/removed" ] && [ -z "$(find "$1/backup" "$1/removed" -type l 2>/dev/null | head -n 1)" ]
+}
+result_root(){ sed -n 's/^Project root: //p' "$1/RESULT.md" 2>/dev/null | tail -n 1; }
+# The file that ddctl was writing in the project when it stopped, if a write was cut short.
+torn_path(){ awk '/^Writing: /{p=substr($0,10)} /^(Copies done|Applied:|Rolled back:|Recovered:)/{p=""} END{print p}' "$1/RESULT.md" 2>/dev/null; }
+rolled_back(){ awk '/^(Applied:|Restarted:)/{r=0} /^Rolled back:/{r=1} END{exit !r}' "$1/RESULT.md" 2>/dev/null; }
+payload(){ # payload JOBDIR: worker files covered by the seal
+  (cd "$1" && find . \( -path ./backup -o -path ./removed -o -path ./scratch \) -prune -o -type f -print) | sed 's|^\./||' \
+    | grep -v -E '^(TICKET\.md|MANIFEST\.txt|RESULT\.md|LEASE|PROGRESS\.md|PAUSED|ARCHIVED_AT|YIELD)$' | grep -v -E '\.tmp(\.[0-9]+)?$' | sort
+}
+has_symlinks(){ [ -n "$( (cd "$1" && find . \( -path ./backup -o -path ./removed -o -path ./scratch \) -prune -o -type l -print) )" ]; }
+changes(){ tr -d '\r' < "$1/CHANGES.txt" 2>/dev/null | grep -v -E '^[[:space:]]*(#|$)'; }
+# The list of superseded jobs is read once per project, before a loop over its jobs. On a slow
+# disk, one read of every ticket for each job made index take seconds.
+SUPS=""; SUPS_FOR=""
+load_sups(){ SUPS_FOR="$1"; SUPS="$(cat "$(PD "$1")"/jobs/*/TICKET.md "$(PD "$1")"/archive/*/*/TICKET.md 2>/dev/null | sed -n 's/^Supersedes: //p' | sort -u)"; }
+superseded(){ # superseded PID JOB
+  [ "$SUPS_FOR" = "$1" ] || load_sups "$1"
+  case $'\n'"$SUPS"$'\n' in *$'\n'"$2"$'\n'*) return 0;; esac; return 1
+}
+
+job_state(){ job_state_set "$1" "$2"; echo "$STATE"; }   # job_state PID JOB: prints the state
+job_state_set(){ # job_state_set PID JOB [quick] -> STATE. A finished or sealed job needs no process start.
+  # quick: no Supersedes scan (it reads each TICKET.md of the project). claim does the scan only where the result matters.
+  local d n last arch=0 LAST q="${3:-}"; d="$ROOT/projects/$1/jobs/$2"
+  if [ ! -f "$d/TICKET.md" ]; then d="$(archived_dir "$1" "$2")" || { STATE=UNKNOWN; return; }; arch=1; fi
+  nonce_set "$d" || { STATE=UNKNOWN; return; }; n="$NONCE"
+  if [ -f "$d/RESULT.md" ]; then
+    last_line "$d/RESULT.md"; last="$LAST"
+    case "$last" in
+      "EXIT 0 nonce=$n"*) STATE=APPLIED; return;;
+      "EXIT 1 nonce=$n"*status=REJECTED*) STATE=REJECTED; return;;
+      "EXIT 1 nonce=$n"*) if [ "$arch" = 1 ] || { [ -z "$q" ] && superseded "$1" "$2"; }; then STATE=SUPERSEDED; else STATE=NEEDS_REVISION; fi; return;;
+    esac
+    if lease_holder "$d/LEASE" >/dev/null; then STATE=APPLYING; else STATE=APPLY_INTERRUPTED; fi; return
+  fi
+  if [ "$arch" = 1 ]; then STATE=SUPERSEDED; return; fi
+  if [ -z "$q" ] && superseded "$1" "$2"; then STATE=SUPERSEDED; return; fi
+  if [ -f "$d/MANIFEST.txt" ]; then
+    last_line "$d/MANIFEST.txt"; last="$LAST"
+    case "$last" in
+      "EXIT 0 nonce=$n") STATE=SUBMITTED; return;;
+      "EXIT 1 nonce=$n"*) STATE=FAILED; return;;
+      "EXIT 2 nonce=$n"*) STATE=BLOCKED; return;;
+    esac
+  fi
+  if lease_holder "$d/LEASE" >/dev/null; then STATE=IN_PROGRESS
+  elif is_paused "$d"; then STATE=PAUSED
+  elif yield_open "$d"; then if [ -n "$(unmet "$d/YIELD" "$1")" ]; then STATE=WAITING; else STATE=YIELDED; fi
+  elif [ -n "$(payload "$d")" ] || [ -f "$d/PROGRESS.md" ] || [ -f "$d/MANIFEST.txt" ]; then STATE=INTERRUPTED
+  else STATE=OPEN; fi
+}
+
+# ---------- commands ----------
+# The settings: one record for each setting (@name default check), then its help text. The help goes into
+# PREFERENCES.md as "## " lines above the setting. "@@H" is the header, "@@D" a line of an older version to
+# drop, and "@@O" an inline comment of an older version, which ddctl takes off because the help replaces it.
+pref_table(){ cat <<'PTAB'
+@@H Durable Dispatch settings. ddctl and Claude read this file before they act.
+@@H
+@@H HOW TO EDIT THIS FILE BY HAND
+@@H - Each setting is one line: the name, a colon, a space, then the value. Example: mode: normal
+@@H - Change only the value after the colon. Do not change the name.
+@@H - Numbers are whole numbers, with no unit after them. The help of each setting gives its unit.
+@@H - A line that starts with one # is your own comment. Add as many as you want, anywhere in the file.
+@@H   ddctl never changes, moves away from its setting, or removes your comments.
+@@H - Text after a value that starts with # is also your own comment. Example: mode: fast   # for this week
+@@H - Lines that start with ## are the help text of ddctl. ddctl writes them again at each update,
+@@H   so a change to a ## line does not last. Put your own notes on lines that start with one #.
+@@H - If a setting is missing, ddctl uses its default. If a setting is in the file two times, the first line counts.
+@@H - To see the value in use for each setting, run: ddctl prefs
+@@H - To find values that ddctl cannot read, run: ddctl prefs --check
+@@H - Save the file as plain text. A change counts from the next ddctl command and the next step of Claude.
+@plan unknown enum:pro|max5|max20|ultra|team-standard|team-premium|enterprise-standard|enterprise-premium|unknown signaled
+Plan
+What it does: tells ddctl your Claude plan, so that it can choose models for the work (ddctl model).
+Options: pro, max5, max20, ultra, team-standard, team-premium, enterprise-standard, enterprise-premium, unknown.
+  On max5, max20, ultra, team-premium and enterprise-premium, Fable is part of the plan.
+  On pro, team-standard and enterprise-standard, Fable is not part of the plan: Claude uses Opus, and never asks about Fable.
+  unknown: the same as pro. If your plan includes Fable, write your plan here.
+Default: unknown. Example: plan: ultra
+@fable ask enum:never|ask|auto signaled
+Fable model
+What it does: says when Claude can use the Fable model for the hardest work.
+Options:
+  never: Claude does not use Fable.
+  ask: Claude asks you before it uses Fable.
+  auto: Claude uses Fable when the work needs it.
+  On a plan that does not include Fable, or with plan: unknown, Claude uses Opus and never asks, with each option.
+Default: ask. Example: fable: auto
+@opus_effort auto enum:auto|medium|high|xhigh|max signaled
+Opus effort
+What it does: sets how hard a worker on the Opus model thinks. More effort gives better work on hard problems and uses more of your limit.
+Options:
+  auto: medium for complex work, and high for security work and the hardest work.
+  medium, high, xhigh or max: this effort for each worker on Opus. xhigh is the level Extra of the app.
+  It does not change the effort of the chat itself, or of workers on other models.
+Default: auto. Example: opus_effort: xhigh
+@mode eco enum:eco|normal|fast|auto signaled
+Mode
+What it does: sets how many workers a task can run at the same time, and how heavy the models can be.
+Options:
+  eco: no parallel workers, the lightest models, no cloud workers. Uses the least usage.
+  normal: up to 4 parallel workers.
+  fast: up to 8 parallel workers, and heavier models are allowed. Uses the most usage.
+  auto: Claude picks eco, normal or fast for each task, and tells you in one line when it picks fast.
+Default: eco. Example: mode: normal
+@max_workers 4 int:0:64 signaled
+Maximum workers
+What it does: your limit for parallel workers in one chat session. Each chat session has this limit for itself: the workers
+  of other chat sessions do not count. The worker numbers of the modes obey the same rule. When a mode wants more
+  workers than this number, this number wins.
+Unit: workers (a whole number from 0 to 64). 0 means no parallel workers.
+Default: 4. Example: max_workers: 6
+@resume_prompt on enum:on|off signaled
+Resume prompt
+What it does: says how Claude tells you about work that stopped before it finished. "ddctl index" prints
+  "resume: ASK" or "resume: TELL" at the end of each line for such work.
+Options:
+  on: Claude asks one question with the choices Resume, Investigate the interruption, and Leave it for now.
+  off: Claude tells you in one line, and does not ask.
+Default: on. Example: resume_prompt: off
+@checkpoint_minutes 5 intoff:1:1440 signaled
+Checkpoint
+What it does: before a wait of this length or longer (a question to you, a long run), Claude saves its place,
+  so that a restart of the cloud workspace loses no work.
+Unit: minutes (1 to 1440), or off. Default: 5. Example: checkpoint_minutes: 3
+@agent_max_idle_timeout 1800 secs:60:86400 signaled
+Agent Maximum Idle Timeout
+What it does: an agent in a cloud workspace that has waited this long (for another worker, a job, a run,
+  or a lease) saves a handoff package and stops. The package names what the work waits for.
+  The next agent opens the package when those prerequisites are met. Agents on your own computer
+  (desktop sessions) do not stop for this limit.
+Unit: seconds (60 to 86400). Default: 1800 (30 minutes). Example: 630 is 10 minutes and 30 seconds.
+@agent_max_running_timeout 3600 secs:60:86400 signaled
+Agent Maximum Running Timeout
+What it does: an agent in a cloud workspace that has run this long saves a handoff package and stops.
+  A new agent opens the package and continues the work. The time counts from the start of the agent,
+  waits included. Agents on your own computer (desktop sessions) do not stop for this limit.
+Unit: seconds (60 to 86400). Default: 3600 (60 minutes). Example: 3180 is 53 minutes.
+@stale_days 3 int:1:3650 signaled
+Stale days
+What it does: open work with no step for this many days shows as STALE in the index, so that Claude
+  checks that the request and the files are still current before it continues.
+Unit: days (1 to 3650). Default: 3. Example: stale_days: 7
+@project_deletes ask enum:ask|never enforced
+Project deletes
+What it does: controls jobs that delete a file in a project. A deleted file is moved into the job folder,
+  so a rollback can bring it back.
+Options:
+  ask: Claude asks you for delete permission before such a job.
+  never: ddctl refuses each job that deletes a project file.
+  A job that deletes a test file always needs your yes for that file, with either option.
+Default: ask. Example: project_deletes: never
+@linked_apply ask enum:ask|auto|never enforced
+Linked apply
+What it does: controls a cloud session that has a shell on this computer (a linked session) when it
+  wants to change your project files.
+Options:
+  ask: Claude lists the files and asks you one question before the first change of each task.
+  auto: your request is the yes. Claude changes the files without a question.
+  never: a linked session only proposes changes. A later desktop session applies them.
+Default: ask. Example: linked_apply: auto
+@linked_apply_max_files 300 intoff:1:100000 enforced
+Linked apply maximum files
+What it does: the largest job, counted in files, that a linked session (a cloud session with a shell on
+  this computer) can apply. One command of a linked session stops after 180 seconds, and an apply that
+  is cut there must be recovered. ddctl refuses a larger job from a linked session and says what to do.
+  A desktop session has no such limit.
+Unit: files (1 to 100000), or off for no limit. Default: 300. Example: linked_apply_max_files: 500
+@protected .env* *.pem *.key *.p12 *.pfx *.jks *.keystore *.kdbx *.ppk *.ovpn id_rsa* id_dsa* id_ecdsa* id_ed25519* .netrc .npmrc .pypirc .git-credentials .htpasswd credentials credentials.json *.tfstate* any enforced
+Protected names
+What it does: file and folder names that no job can change or delete. ddctl refuses a job that names one.
+How to use: write the names with a space between them. * matches any text. Letter case does not count.
+  Write none to protect no names.
+Default: .env* *.pem *.key *.p12 *.pfx *.jks *.keystore *.kdbx *.ppk *.ovpn id_rsa* id_dsa* id_ecdsa*
+  id_ed25519* .netrc .npmrc .pypirc .git-credentials .htpasswd credentials credentials.json *.tfstate*
+@test_patterns none any enforced
+Test name patterns
+What it does: more names that ddctl treats as test files or test folders. No job can delete such a file
+  without your yes for that file. ddctl already knows the common names: the folders test, tests,
+  __tests__, spec, specs and testing, and files such as test_*.py, *_test.go, *.test.js, *.spec.ts
+  and *Test.java. Add the names that your projects use and that are not in that list.
+How to use: write the names with a space between them. * matches any text. Letter case does not count.
+  A name matches a file or a folder at any place in a path. Write none to add no names.
+Default: none. Example: test_patterns: checks *_check.sh *.feature
+@archive_after_days 14 int:0:3650 enforced
+Archive after
+What it does: finished jobs (applied, rejected or replaced) move to the archive after this many days.
+Unit: days (0 to 3650). Default: 14. Example: archive_after_days: 30
+@size_warn 1GB size signaled
+Size warning
+What it does: when the records of one project are larger than this, ddctl starts a purge check.
+Unit: a number with KB, MB or GB after it (1 KB = 1024 bytes). Default: 1GB. Example: size_warn: 500MB
+@enable_auto_purge ask enum:enable|disable|ask enforced
+Auto purge
+What it does: says what happens when the records of a project pass size_warn.
+Options:
+  enable: ddctl purges archived jobs and snapshots older than auto_purge_days, and Claude tells you in one line.
+  ask: Claude asks you: Yes, No, Stop asking for 3 days, or Stop asking for 14 days.
+  disable: no purge runs. Claude only tells you the size.
+Default: ask. Example: enable_auto_purge: enable
+@auto_purge_days 90 int:1:36500 enforced
+Auto purge cutoff
+What it does: a purge removes archived jobs and snapshots older than this many days, and nothing newer.
+Unit: days (1 to 36500). Default: 90. Example: auto_purge_days: 60
+@real_world_results off enum:on|off enforced
+Real-world results
+What it does: controls the record of each time that Durable Dispatch helped in a real chat, or missed
+  (the folder real-world-results, with one file for each chat). An entry says what happened, never
+  what the task was. No entry is changed later: a wrong entry gets a CORRECTION entry after it.
+Options:
+  on: each chat adds its entries.
+  off: ddctl records nothing. Entries that are there stay.
+Default: off. Example: real_world_results: on
+@results_reading measure enum:measure|ask|never enforced
+Results reading
+What it does: controls who can read the real-world-results folder with "ddctl results". Each read needs
+  a stated purpose, and ddctl writes each read into real-world-results/READS.log: the time, the chat,
+  what was read, and why. So you can see who read the folder, and the folder cannot become a memory of tasks.
+Options:
+  measure: each chat can read all entries, but only to measure how well the plugin works.
+  ask: a chat reads them only after your yes in that chat.
+  never: ddctl refuses each read. You can still open the files yourself.
+Default: measure. Example: results_reading: ask
+@test_sessions_max 0 int:0:1000 enforced
+Test sessions maximum
+What it does: the most test sessions that one chat session can start. A test session is a scheduled task that
+  tests the plugin. ddctl records each one with "ddctl test-session", and it refuses one more than this number.
+  Each chat session has this limit for itself: the test sessions of other chat sessions do not count.
+Unit: test sessions (a whole number from 0 to 1000). 0 means off: no chat starts a test session.
+Default: 0. Example: test_sessions_max: 3
+@worker_token_limit 500000 intnone:1000:999999999 enforced
+Worker token limit
+What it does: the most tokens that the workers of one chat session use together. Claude records the tokens
+  of each finished worker with "ddctl tokens". exceed_worker_token_limit says what happens at the limit.
+  Each chat session has this limit for itself: the tokens of other chat sessions do not count.
+  A small worker job uses about 100,000 tokens (12 trials).
+Unit: tokens (a whole number, 1000 or more), or none for no limit. Default: 500000. Example: worker_token_limit: 1500000
+@exceed_worker_token_limit ask enum:ask|stop enforced
+Exceed worker token limit
+What it does: says what happens when the workers of one chat session reach worker_token_limit.
+Options:
+  ask: Claude asks you before it starts a new worker. ddctl ticket prints a WORKER_TOKENS line.
+  stop: ddctl refuses a new job ticket from that chat session.
+Default: ask. Example: exceed_worker_token_limit: stop
+@route conditions enum:conditions|always signaled
+Route
+What it does: says when the plugin starts for a task that changes files.
+Options:
+  conditions: only for large work (above route_min_tool_calls or route_min_files), for a resume or a
+    handoff, for the words "full protocol", for a file transfer from a cloud workspace to this computer,
+    and when linked_apply is not auto. Small work gets no task record and no restore point.
+  always: for each task that changes a file, also for small work.
+Default: conditions. Example: route: always
+@route_min_tool_calls 10 int:1:1000 signaled
+Route minimum tool calls
+What it does: with route: conditions, work that needs more tool calls than this number is large work.
+  10 tool calls are about 20,000 tokens of work (an estimate from 12 trials).
+Unit: tool calls (1 to 1000). Default: 10. Example: route_min_tool_calls: 20
+@route_min_files 5 int:1:1000 signaled
+Route minimum files
+What it does: with route: conditions, work that changes more files than this number is large work.
+Unit: files (1 to 1000). Default: 5. Example: route_min_files: 8
+@max_prompt_hours 4 int:1:168 signaled
+Maximum prompt hours
+What it does: the longest time that the work of one prompt runs, from the start of its task. Work that you ask
+  to run on by itself ("run this for 3 days") goes on in new sessions until it is done or reaches its limit.
+  At the limit, ddctl prints RUN_LIMIT, and Claude saves, pauses the task and tells you.
+  A prompt can always ask for fewer hours. enable_user_prompt_to_override_max_prompt_hours says if it can ask for more.
+Unit: hours (a whole number from 1 to 168). Default: 4. Example: max_prompt_hours: 168 is one week.
+@enable_user_prompt_to_override_max_prompt_hours on enum:on|off enforced
+Enable user prompt to override max prompt hours
+What it does: says if the hours that you state in a prompt can go above max_prompt_hours.
+Options:
+  on: the hours that a prompt states win, also above 168 ("run this for 10 days").
+  off: ddctl refuses a run longer than max_prompt_hours, also when a prompt asks for it.
+  A value that ddctl cannot read counts as off.
+Default: on. Example: enable_user_prompt_to_override_max_prompt_hours: off
+@@D # durable-dispatch preferences. Change the value after each colon.
+@@O plan # pro, max5, max20, ultra, team-standard, team-premium, enterprise-standard, enterprise-premium, unknown
+@@O fable # never, ask, auto (auto acts as ask where Fable runs on paid usage credits)
+@@O mode # eco (no parallel workers), normal (4), fast (8), auto (picks one of the three for each task)
+@@O mode # eco, normal, fast
+@@O max_workers # your limit for parallel workers; exceed_max_workers says what happens when a mode wants more
+@@O max_workers # more parallel workers than this need your yes (fast mode: 8)
+@@O exceed_max_workers # ask, override_mode (max_workers wins) or mode_override (the mode wins)
+@@O mode_type # static_mode (the plan uses the full worker count) or cognitive_mode (only the workers that pay off, up to that count)
+@@O worker_wait_seconds # cognitive_mode: reuse a worker whose next job is ready within this time; never start a worker that must wait longer
+@@O resume_prompt # on or off: offer Resume and Investigate choices after an interruption
+@@O resume_ask_percent # 0 to 100: a new chat asks to continue another chat's work only when it estimates the chance above this
+@@O checkpoint_minutes # a chat that waits this many minutes or more saves its place first, or off
+@@O stale_days # open work with no step for this many days is marked STALE in the index
+@@O connector_edits # ask or never: changes to documents in connected apps from a cloud session
+@@O connector_edits # ask or never
+@@O project_deletes # ask or never: never makes ddctl refuse a job that deletes a project file
+@@O linked_apply # ask, auto or never: can a cloud session with a shell on this computer change project files
+@@O protected # names that no job can change or delete (letter case ignored), or none
+@@O archive_after_days # finished jobs move to the archive after this many days
+@@O size_warn # the size of one project's records that starts a purge check
+@@O size_warn # warn when one project's handoff folder is larger than this
+@@O enable_auto_purge # enable, disable or ask: what happens when a project's records pass size_warn
+@@O auto_purge_days # a purge removes archived jobs and snapshots older than this many days
+@@O auto_purge_days # off, or days after archiving, for example 90
+PTAB
+}
+# A setting line of the table: @KEY DEFAULT TYPE CLASS. The default can hold spaces. CLASS is enforced, signaled or text.
+pref_defaults(){ pref_table | awk '/^@[a-z]/{ r=substr($0,2); k=r; sub(/ .*/,"",k); d=r; sub(/^[^ ]+ /,"",d); sub(/ [^ ]+ [^ ]+$/,"",d); print k ": " d }'; }
+# One awk program renders the file (mode=render) and checks it (mode=check), so both use the same rules.
+# Your lines stay: comments (#), values, inline comments and unknown lines. Only "## " lines are ddctl's.
+PREFS_AWK='
+function trim(s){ sub(/^[ \t\r]+/,"",s); sub(/[ \t\r]+$/,"",s); return s }
+function rtrim(s){ sub(/[ \t\r]+$/,"",s); return s }
+function keyof(s,  k){ if (s ~ /^[a-z_]+:/) { k=s; sub(/:.*/,"",k); return k } return "" }
+function valof(s,  v){ v=s; sub(/^[a-z_]+:[ \t]*/,"",v); sub(/[ \t]*#.*$/,"",v); return trim(v) }
+function chk(t, v,   a, n, i, lo, hi, l) {
+  if (t == "any") return ""
+  if (t ~ /^enum:/) { n = split(substr(t, 6), a, "|"); l = a[1]
+    for (i = 1; i <= n; i++) { if (v == a[i]) return ""; if (i > 1) l = l ", " a[i] }
+    return "is not one of: " l }
+  if (t ~ /^(int|intoff|intnone|secs):/) { split(t, a, ":"); lo = a[2] + 0; hi = a[3] + 0
+    if (a[1] == "intoff" && v == "off") return ""
+    if (a[1] == "intnone" && v == "none") return ""
+    if (v !~ /^(0|[1-9][0-9]*)$/ || length(v) > 9) return "is not a whole number" (a[1] == "secs" ? " of seconds" : "") (a[1] == "intnone" ? " or none" : "")
+    if (v + 0 < lo || v + 0 > hi) return "is not from " lo " to " hi
+    return "" }
+  if (t == "size") { if (v ~ /^[0-9]+ *([KkMmGg][Bb]?|[Bb])?$/) return ""; return "is not a size such as 500MB or 1GB" }
+  return "" }
+function out(s){ if (mode == "render") print s; last = s }
+function sep(){ if (last != "") out("") }
+function problem(i, L,   k, v, m) { k = keyof(L)
+  if (k == "") return "UNREAD line " i ": ddctl cannot read this line. A setting starts with its name at the left edge, and a comment starts with #"
+  if (!(k in typ) && index(" resume_ask_percent connector_edits exceed_max_workers mode_type worker_wait_seconds worker_wait_minutes agent_last_step_margin test_sessions ", " " k " ")) return "RETIRED line " i ": " k " is no setting since ddctl 1.15.0, and ddctl does not read it. Run ddctl init-root to take the line out"
+  if (!(k in typ)) return "UNKNOWN line " i ": ddctl has no setting named " k ". Check the spelling"
+  if (first[k] != i) return "TWICE line " i ": " k " is also on line " first[k] ". The first line counts, so this line has no effect"
+  v = valof(L); m = chk(typ[k], v)
+  if (m != "") return "BAD line " i ": " k ": \"" v "\" " m ". Default: " def[k]
+  return "" }
+function block(k, i,   j, p) {
+  if (i > 0) p = problem(i, line[i])
+  if (k in typ && (i == 0 || first[k] == i)) for (j = 1; j <= hn[k]; j++) out("## " hl[k, j])
+  if (p != "") { sub(/^[A-Z]+ line [0-9]+: /, "", p); sub(/ on line [0-9]+/, " on an earlier line", p); out("## NOTE: " p ".") } }
+function clean(k, L,   p, c) { p = index(L, "#"); if (!p) return rtrim(L)
+  c = trim(substr(L, p)); if ((k SUBSEP c) in old) return rtrim(substr(L, 1, p - 1)); return rtrim(L) }
+FNR == NR {
+  if ($0 ~ /^@@H/) { hd[++nh] = substr($0, 5); next }
+  if ($0 ~ /^@@D /) { drop[substr($0, 5)] = 1; next }
+  if ($0 ~ /^@@O /) { r = substr($0, 5); k = r; sub(/ .*/, "", k); c = r; sub(/^[^ ]+ /, "", c); old[k, trim(c)] = 1; next }
+  if ($0 ~ /^@[a-z]/) { r = substr($0, 2); k = r; sub(/ .*/, "", k); cl = r; sub(/.* /, "", cl); t = r; sub(/ [^ ]+$/, "", t); sub(/.* /, "", t); d = r; sub(/^[^ ]+ /, "", d); sub(/ [^ ]+ [^ ]+$/, "", d)
+    keys[++nk] = k; cls[k] = cl; def[k] = d; typ[k] = t; cur = k; next }
+  hl[cur, ++hn[cur]] = $0; next }
+{ L = $0; sub(/\r$/, "", L); line[++n] = L; k = keyof(L); if (k != "" && !(k in first)) first[k] = n }
+END {
+  for (i = 1; i <= nk; i++) { k = keys[i]; if (k in first) continue
+    p = ""; for (j = i - 1; j >= 1; j--) if (keys[j] in first) { p = keys[j]; break }
+    if (p == "") endk[++ne] = k; else ins[p, ++insn[p]] = k }
+  if (mode == "classes") { bad = 0
+    for (i = 1; i <= nk; i++) { k = keys[i]; c = cls[k]; if (c != "enforced" && c != "signaled" && c != "text") { c = "MISSING"; bad++ }; print k " " c }
+    exit (bad > 0) }
+  if (mode == "check") { bad = 0
+    for (i = 1; i <= n; i++) { L = line[i]; if (trim(L) == "" || L ~ /^#/ || (L in drop)) continue
+      m = problem(i, L); if (m != "") { print m; bad++ } }
+    for (i = 1; i <= nk; i++) if (!(keys[i] in first)) print "DEFAULT " keys[i] ": not in the file, so ddctl uses " def[keys[i]]
+    if (bad == 0) print "OK: ddctl can read every setting line"
+    exit (bad > 0) }
+  for (i = 1; i <= nh; i++) out(hd[i] == "" ? "##" : "## " hd[i])
+  out(""); grp = 0
+  for (i = 1; i <= n; i++) { L = line[i]
+    if (L ~ /^##/) continue
+    if (trim(L) == "") { if (last != "") out(""); grp = 0; continue }
+    if (L in drop) continue
+    if (L ~ /^#/) {
+      if (!grp) { j = i + 1; while (j <= n && line[j] ~ /^#/) j++; k = (j <= n) ? keyof(line[j]) : ""
+        if (k != "" && !(j in helped)) { sep(); block(k, j); helped[j] = 1 } }
+      grp = 1; out(L); continue }
+    grp = 0; k = keyof(L)
+    if (k == "") { sep(); block("", i); out(L); continue }
+    if (!(i in helped)) { sep(); block(k, i) }
+    out(clean(k, L))
+    if (first[k] == i) for (j = 1; j <= insn[k]; j++) { m = ins[k, j]; out(""); block(m, 0); out(m ": " def[m]) } }
+  for (j = 1; j <= ne; j++) { m = endk[j]; sep(); block(m, 0); out(m ": " def[m]) }
+}'
+prefs_render(){ awk -v mode=render "$PREFS_AWK" <(pref_table) "$1"; }   # prefs_render FILE -> the file with this version's help
+prefs_check(){ awk -v mode=check "$PREFS_AWK" <(pref_table) "$1"; }     # prefs_check FILE -> problem lines; exit 1 when there are any
+cmd_init_root(){
+  local r="${1:-${DD_ROOT:-}}"
+  [ -n "$r" ] || die "usage: ddctl init-root PATH/Durable-Dispatch"
+  [ "$(basename "$r")" = "Durable-Dispatch" ] || die "refusing: the folder must be named Durable-Dispatch"
+  [ -d "$r" ] || mkdir -- "$r" 2>/dev/null || die "cannot create $r: its parent folder must exist"; DD_ROOT="$r"; find_root
+  mkd "$ROOT/projects"; mkd "$ROOT/bin"
+  [ -f "$ROOT/.ddctl-root" ] || echo "ddctl root, version $DDCTL_VERSION" | atomic_write "$ROOT/.ddctl-root" || die "write refused"
+  local f="$ROOT/PREFERENCES.md" k new
+  if [ ! -f "$f" ]; then prefs_render <(pref_defaults) | atomic_write "$f" || die "write refused"
+  elif [ ! -r "$f" ]; then   # ddctl cannot read the file, so it cannot keep your lines: leave the file as it is
+    echo "CHECK NOREAD: PREFERENCES.md has no read right for this user. init-root left the file as it is, and ddctl uses the default of each setting. Give the file its read right back"
+  else   # an older file: upgrade two old forms, add new settings, write this version's help, and keep your lines
+    in_root "$f" || die "refusing write outside handoff root: $f"
+    [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
+    if ! grep -q '^enable_auto_purge:' "$f"; then local apd; apd="$(pref auto_purge_days off)"
+      if is_num "$apd"; then printf 'enable_auto_purge: enable\n' >> "$f"; echo "ADDED enable_auto_purge: enable, because auto_purge_days was $apd"
+      elif grep -q '^auto_purge_days:' "$f"; then   # before ddctl 1.7.0, "off" turned purges off; now enable_auto_purge does
+        awk -v new="$(pref_defaults | grep '^auto_purge_days:')" '/^auto_purge_days:/{print new; next} {print}' "$f" | atomic_write "$f" || die "write refused"
+        echo "CHANGED auto_purge_days: off is now enable_auto_purge: ask with auto_purge_days: 90"; fi
+    fi
+    if [ "$(pref protected x)" = ".env* *.pem *.key id_rsa* id_ed25519*" ]; then   # the old default, never changed by the user
+      awk -v new="$(pref_defaults | grep '^protected:')" '/^protected:/{print new; next} {print}' "$f" | atomic_write "$f" || die "write refused"
+      echo "CHANGED protected: the old default list is now the longer default list"; fi
+    local rk rv   # settings that ddctl 1.15.0 took out: the line goes, with a record. test_sessions: only "on" keeps the number of test_sessions_max
+    for rk in $RETIRED; do grep -q "^$rk:" "$f" || continue; rv="$(sed -n "s/^$rk:[[:space:]]*//p" "$f" | head -n 1 | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//')"
+      if [ "$rk" = test_sessions ] && [ "$(lc "$rv")" != on ]; then
+        if grep -q '^test_sessions_max:' "$f"; then awk '/^test_sessions_max:/ { if (!d) { print "test_sessions_max: 0"; d = 1 } next } { print }' "$f" | atomic_write "$f" || die "write refused"
+        else printf 'test_sessions_max: 0\n' >> "$f"; fi
+        echo "CHANGED test_sessions_max: 0 (off), because test_sessions was $(flat "$rv")"; append_line "$ROOT/PREFERENCES-LOG.md" "$(stamp) SET test_sessions_max: 0, because test_sessions was $(flat "$rv") (update to ddctl $DDCTL_VERSION)"; fi
+      awk -v k="$rk:" 'index($0, k) != 1' "$f" | atomic_write "$f" || die "write refused"
+      echo "REMOVED $rk (was: $(flat "$rv")): no setting since ddctl 1.15.0"; append_line "$ROOT/PREFERENCES-LOG.md" "$(stamp) REMOVED $rk (was: $(flat "$rv")): no setting since ddctl 1.15.0"
+    done; PREFS_LOADED=0
+    for k in $(pref_defaults | sed 's/:.*//'); do grep -q "^$k:" "$f" || echo "ADDED $k"; done
+    new="$(prefs_render "$f")"
+    if [ "$new" != "$(cat "$f")" ]; then printf '%s\n' "$new" | atomic_write "$f" || die "write refused"; echo "UPDATED the help text"; fi
+  fi
+  if [ -r "$f" ] && ! prefs_check "$f" >/dev/null; then prefs_check "$f" | grep -v -E '^(DEFAULT|OK)' | sed 's/^/CHECK /'; fi
+  local ppd; for ppd in "$ROOT"/projects/*/; do [ -d "$ppd" ] && pin_make "$ppd"; done   # a project from before 1.16.0 gets its pin file
+  echo "ROOT $ROOT"
+}
+cmd_nonce(){
+  local n
+  n="$(openssl rand -hex 16 2>/dev/null)"; is_hex32 "$n" || n=""
+  [ -n "$n" ] || { n="$(python3 -c 'import secrets;print(secrets.token_hex(16))' 2>/dev/null)"; is_hex32 "$n" || n=""; }
+  [ -n "$n" ] || { n="$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n')"; is_hex32 "$n" || n=""; }
+  [ -n "$n" ] || die "no cryptographic random source"
+  echo "$n"
+}
+# A folder with no git record is known by the content of up to 3 top-level files (strong), or by
+# the names of its top-level entries (weak: half of them must still be there). Content changes
+# with every edit, so finish adds new markers after a good apply, and the names are the fallback.
+proj_marks(){ # proj_marks PROJECT_ROOT
+  local f
+  (cd -- "$1" && find . -maxdepth 1 -type f ! -name '.*' | sed 's|^\./||' | sort | head -n 3) | while IFS= read -r f; do echo "marker: $(h256 "$1/$f")  $f"; done
+  (cd -- "$1" && find . -maxdepth 1 ! -name '.*' | sed 's|^\./||' | sort | head -n 12) | while IFS= read -r f; do echo "entry: $f"; done
+}
+marks_match(){ # marks_match PROJECT_MD PROJECT_ROOT: 0 when the content of a marker file matches
+  local line; while IFS= read -r line; do [ "$(hash_or_dash "$2/${line#*  }")" = "${line%%  *}" ] && return 0; done < <(sed -n 's/^marker: //p' "$1" | tail -n 12); return 1
+}
+add_marks(){ if in_root "$1" && ! marks_match "$1" "$2"; then proj_marks "$2" >> "$1"; fi; }   # add_marks PROJECT_MD PROJECT_ROOT
+cmd_init(){ # init PID PROJECT_ROOT
+  [ $# -eq 2 ] || die "usage: ddctl init PID PROJECT_ROOT"
+  valid_pid "$1"; local pd rc first="none" remote="none" top; pd="$(PD "$1")"
+  rc="$(canon_dir "$2")" || die "project root not found: $2"
+  case "$rc/" in "$ROOT"/*) die "the project folder cannot be Durable-Dispatch or a folder inside it";; esac
+  [ -f "$pd/PROJECT.md" ] && die "project $1 exists"
+  mkd "$pd/jobs"; mkd "$pd/archive"; mkd "$pd/snapshots"; pin_make "$pd"
+  top="$(git -C "$rc" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  if [ -n "$top" ] && [ "$(canon_dir "$top")" = "$rc" ]; then
+    first="$(git -C "$rc" rev-list --max-parents=0 HEAD 2>/dev/null | tail -n 1)"; [ -n "$first" ] || first="none"
+    remote="$(git -C "$rc" remote get-url origin 2>/dev/null)" || remote="none"
+  fi
+  {
+    echo "# Project $1"; echo "root_name: $(basename "$rc")"; echo "git_first_commit: $first"; echo "git_remote: $remote"
+    proj_marks "$rc"
+    echo "created: $(stamp)"
+  } | excl_write "$pd/PROJECT.md" || die "project $1 exists"
+  [ -f "$pd/STATE.md" ] || printf '# Active task: none\nUpdated: %s\nCoordinator: none\n\n## Next step\nnone\n' "$(stamp)" | atomic_write "$pd/STATE.md" || die "write refused"
+  [ -f "$pd/LOG.md" ] || : | atomic_write "$pd/LOG.md" || die "write refused"
+  echo "INIT $1 $rc"
+}
+cmd_identify(){ # identify PID PROJECT_ROOT [--rebind] -> 0 match, 3 mismatch
+  valid_pid "$1"; local pd rc want got nt=0 nok=0 f
+  pd="$(PD "$1")"; [ -f "$pd/PROJECT.md" ] || die "unknown project $1"
+  rc="$(canon_dir "$2")" || { echo "MISMATCH root not found"; return 3; }
+  got="$(git -C "$rc" rev-list --max-parents=0 HEAD 2>/dev/null | tail -n 1)"
+  if [ "${3:-}" = --rebind ]; then    # the user confirmed that this folder is the project (renamed, moved or changed a lot)
+    in_root "$pd/PROJECT.md" || die "refusing write outside handoff root"
+    { echo "root_name: $(basename "$rc")"; [ -z "$got" ] || echo "git_first_commit: $got"; proj_marks "$rc"; echo "rebound: $(stamp)"; } >> "$pd/PROJECT.md"
+    append_line "$pd/LOG.md" "$(stamp) REBIND the project record now names the folder $(flat "$(basename "$rc")") (first commit: ${got:-none}). The names before stay in PROJECT.md"
+    echo "MATCH $rc (rebound)"; return 0; fi
+  grep -qxF "root_name: $(basename "$rc")" "$pd/PROJECT.md" || { echo "MISMATCH folder name $(basename "$rc") is not $(sed -n 's/^root_name: //p' "$pd/PROJECT.md" | tail -n 1)"; return 3; }
+  want="$(sed -n 's/^git_first_commit: //p' "$pd/PROJECT.md" | grep -v -x none | tail -n 1)"
+  if [ -n "$got" ] && [ -n "$want" ]; then
+    grep -qxF "git_first_commit: $got" "$pd/PROJECT.md" || { echo "MISMATCH first commit $got is not $want"; return 3; }
+    echo "MATCH $rc"; return 0; fi
+  # no git record, or git cannot read the folder from this shell
+  if marks_match "$pd/PROJECT.md" "$rc"; then echo "MATCH $rc"; return 0; fi
+  while IFS= read -r f; do [ -n "$f" ] || continue; nt=$((nt+1)); if [ -e "$rc/$f" ]; then nok=$((nok+1)); fi
+  done < <(sed -n -e 's/^entry: //p' -e 's/^marker: [0-9a-f]*  //p' "$pd/PROJECT.md" | sort -u)
+  if [ "$nt" -eq 0 ] || [ $((nok * 2)) -ge "$nt" ]; then echo "MATCH $rc (by file names)"; return 0; fi
+  echo "MISMATCH this folder has $nok of the project's $nt known top-level names"; return 3
+}
+cmd_ticket(){ # ticket PID JOB [--goal T] [--scope T] [--done T] [--venue V] [--model T] [--depends T] [--parent T] [--supersedes JOB] [--issuer T]
+  [ $# -ge 2 ] || die "usage: ddctl ticket PID JOB [options]"
+  local pid="$1" job="$2"; shift 2; valid_pid "$pid"; valid_job "$job"
+  local d goal=- scope=- dn=- venue=either model="sonnet, effort medium" deps=none parent=none sup=none issuer=desktop n tdel="" tp
+  d="$(JD "$pid" "$job")"; [ -d "$(PD "$pid")" ] || die "unknown project $pid"
+  [ -e "$d/TICKET.md" ] && die "ticket exists; tickets are write-once: $job"
+  archived_dir "$pid" "$job" >/dev/null && die "an archived job has this name: $job"
+  while [ $# -gt 0 ]; do [ $# -ge 2 ] || die "option $1 needs a value"
+    case "$1" in --goal) goal="$2";; --scope) scope="$2";; --done) dn="$2";; --venue) venue="$2";; --model) model="$2";;
+      --depends) deps="$2";; --parent) parent="$2";; --supersedes) sup="$2";; --issuer) issuer="$2";;
+      --allow-test-delete) relpath_ok "$2" || die "unsafe path: $2"; tdel="$tdel$2"$'\n';; *) die "unknown option $1";; esac; shift 2
+  done
+  case "$venue" in desktop|cloud|either) ;; *) die "venue must be desktop, cloud or either";; esac
+  [ "$sup" = none ] || valid_job "$sup"; [ "$sup" != "$job" ] || die "a job cannot supersede itself"
+  for tp in "$deps" "$parent" "$sup"; do [ "$tp" = none ] && continue; valid_job "$tp"   # each must name a job of this project, open or archived
+    [ -f "$(JD "$pid" "$tp")/TICKET.md" ] || archived_dir "$pid" "$tp" >/dev/null || die "no job $tp in project $pid: --depends, --parent and --supersedes must name a job that exists. Nothing was written"; done
+  TOK_STATE=ok; case "$issuer" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) ;; *) tokens_state "$issuer" quick
+    [ "$TOK_STATE" != stop ] || die "refusing: the workers of chat session $issuer used $TOK_USED tokens, at or above worker_token_limit $TOK_LIMIT, and exceed_worker_token_limit is stop. Nothing was written";; esac
+  mkd "$d"; n="$(cmd_nonce)"
+  tf(){ case "$2" in *$'\n'*|*$'\r'*) printf '%s: ' "$1"; printf '%s\n' "$2" | tr -d '\r' | sed '2,$s/^/  /';; *) printf '%s: %s\n' "$1" "$2";; esac; }   # later lines of a field are indented, so they never read as a field
+  { echo "# Ticket $job"; echo "Nonce: $n"; tf Issued "$(stamp) by $(flat "$issuer")"; echo "Issued-epoch: $(now)"; tf Goal "$goal"; tf Scope "$scope"
+    tf "Done when" "$dn"; echo "Venue: $venue"; tf Model "$(flat "$model")"; tf "Depends on" "$(flat "$deps")"; tf Parent "$(flat "$parent")"; echo "Supersedes: $sup"
+    printf '%s' "$tdel" | while IFS= read -r tp; do [ -n "$tp" ] && echo "Test delete allowed: $tp"; done; } | excl_write "$d/TICKET.md" || die "ticket exists; tickets are write-once: $job"
+  printf '%s' "$tdel" | while IFS= read -r tp; do [ -n "$tp" ] && append_line "$(PD "$pid")/LOG.md" "$(stamp) TEST_DELETE_ALLOWED $job $tp (the user asked for it)"; done
+  echo "TICKET $job nonce=$n"
+  [ "$TOK_STATE" != ask ] || echo "WORKER_TOKENS ask used=$TOK_USED limit=$TOK_LIMIT"
+}
+# ---------- 1.17.0: evidence of value. ddctl records by itself each event that shows that the records carried work on ----------
+# The lines go to real-world-results/AUTO.log through auto_event: codes, names of sessions and counts, never task text.
+BOOT=""; RD_SAID=""; LT=0
+lease_tail_time(){ # lease_tail_time FILE -> LT: the time of the last line of a lease log (each kind of line has its time as word 2), or 0
+  local a b r; LT=0; [ -f "$1" ] || return 0; last_line "$1"; read -r a b r <<EOT
+$LAST
+EOT
+  if is_num "$b"; then LT="$b"; fi; return 0; }
+mins_since(){ MS=0; if is_num "${1:-}" && [ "$1" -gt 0 ]; then clock; MS=$(( (CLK - $1) / 60 )); [ "$MS" -ge 0 ] || MS=0; fi; }   # mins_since TIME -> MS
+result_due(){ # result_due EVENT: one time in a command, ask for the entry that only the session can write
+  [ -z "$RD_SAID" ] || return 0; [ "$(pref real_world_results off)" != off ] || return 0; RD_SAID=1
+  echo "RESULT_DUE: ddctl recorded this event by itself. Add one entry with what happened, and say if the records were needed for it: ddctl result CHAT_ID $1 \"WHAT HAPPENED\" --needed yes|no|unknown"; }
+boot_note(){ # boot_note PID HOLDER LAST: with --boot VALUE, compare the boot value of the caller's cloud workspace with the last one of this holder.
+  # The file BOOT of the project is a log of "holder value time". A new value for a known holder means: its workspace started again
+  # since its last step, and the programs that ran there are gone. LAST is the time of that last step.
+  [ -n "$BOOT" ] || return 0
+  local f a b c old=""
+  case "$1" in ''|[!a-z0-9]*|*[!a-z0-9._-]*) return 0;; esac; case "$2" in ''|desktop-*) return 0;; esac
+  f="$ROOT/projects/$1/BOOT"; [ -d "$ROOT/projects/$1" ] && [ ! -L "$ROOT/projects/$1" ] && [ ! -L "$f" ] || return 0
+  if [ -f "$f" ]; then while read -r a b c || [ -n "$a" ]; do [ "$a" != "$2" ] || old="$b"; done < "$f"; fi
+  [ "$old" != "$BOOT" ] || return 0
+  append_line "$f" "$2 $BOOT $(now)"
+  [ -n "$old" ] || return 0
+  mins_since "${3:-0}"; auto_event RESTART_SEEN project="$1" holder="$2" gap_min="$MS"
+  echo "RESTART_SEEN: the cloud workspace of $2 started again since its last step ($MS minutes ago). Programs that ran there are gone. Check what stopped, then go on from the saved place"
+  result_due RESTART_RECOVERED; }
+task_resumed(){ # task_resumed PID HOLDER STATUS LIVE LAST: a session takes a task that another run left
+  mins_since "$5"
+  case "$3:$4" in
+    active:0) auto_event INTERRUPTION_RESUMED project="$1" holder="$2" idle_min="$MS"; result_due INTERRUPTION_RESUMED;;
+    yielded:*) auto_event YIELD_CONTINUED project="$1" holder="$2" wait_min="$MS";;
+    handoff:*) auto_event HANDOFF_TAKEN project="$1" holder="$2" wait_min="$MS";;
+  esac; return 0; }
+cmd_saved(){ # saved WORK [--used]: a checkpoint of work that is only in a cloud workspace is in checkpoints/WORK (core skill, references/cloud.md)
+  local w="${1:-}" d kb t=0
+  case "$w" in ''|.*|*[!A-Za-z0-9._-]*) die "usage: ddctl saved WORK [--used]. WORK is the name of the folder in checkpoints/: letters, digits, dot, dash, underscore";; esac
+  [ "${#w}" -le 64 ] || die "the name of the work has more than 64 characters"
+  case "${2:-}" in ''|--used) ;; *) die "usage: ddctl saved WORK [--used]";; esac
+  d="$ROOT/checkpoints/$w"; [ ! -L "$ROOT/checkpoints" ] && [ -d "$d" ] && [ ! -L "$d" ] || die "no folder checkpoints/$w: put the archive and the note there first"
+  [ ! -L "$d/.saved" ] && in_root "$d/.saved" || die "refusing: checkpoints/$w/.saved is a link"
+  if [ "${2:-}" = --used ]; then
+    if [ -f "$d/.saved" ]; then { read -r t < "$d/.saved"; } 2>/dev/null; fi; mins_since "$t"
+    auto_event CHECKPOINT_USED work="$w" age_min="$MS"; echo "USED checkpoints/$w (saved $MS minutes ago)"; result_due RESTART_RECOVERED; return 0; fi
+  kb="$(du -sk "$d" 2>/dev/null | cut -f1)"; is_num "$kb" || kb=0
+  printf '%s\n' "$(now)" > "$d/.saved" || die "the mark was not written to checkpoints/$w/.saved"
+  auto_event CHECKPOINT_SAVED work="$w" kb="$kb"; echo "SAVED checkpoints/$w ($kb KB)"; }
+jobdir(){ valid_pid "$1"; valid_job "$2"; local d; d="$(JD "$1" "$2")"; [ -f "$d/TICKET.md" ] || die "no ticket for $2"; echo "$d"; }
+cmd_claim(){ # claim PID JOB HOLDER MINUTES [--force --reason "WHY"]
+  [ $# -ge 4 ] || die "usage: ddctl claim PID JOB HOLDER MINUTES [--force --reason \"WHY\"]"
+  local d h force="" reason="" prev; local pid="$1" job="$2" who="$3" mins="$4"; shift 4
+  while [ $# -gt 0 ]; do case "$1" in
+    --force) force=--force; shift;;
+    --reason) [ $# -ge 2 ] || die "--reason needs a text: why the claim is forced"; reason="$(flat "$2")"; shift 2;;
+    *) shift;; esac; done
+  # A forced claim takes work from another session, so it needs a reason on record. Nothing is written without one.
+  if [ -n "$force" ]; then case "$reason" in *[![:space:]]*) ;; *) die "claim --force needs --reason \"WHY\": say why you take the job from its holder. Nothing was written";; esac; fi
+  d="$(jobdir "$pid" "$job")" || exit 2
+  valid_holder "$who"; valid_min "$mins"; [ "$CMD" != claim ] || calls_bump "$pid"
+  local live=""; if h="$(lease_holder "$d/LEASE")"; then live=1; if [ -z "$force" ] && [ "$h" != "$who" ]; then held "job $job" "$h" "$d/LEASE"; fi; fi
+  # claim needs the state only for INTERRUPTED, APPLY_INTERRUPTED, WAITING and YIELDED (the wait check, the evidence line).
+  # Each of them needs a lease that ran out, so a valid lease needs no state. The Supersedes scan reads each TICKET.md of the
+  # project (190 ms with 21 jobs on the user's computer, 2026-11-30): it runs only for those states.
+  local pst=LIVE; if [ -z "$live" ]; then job_state_set "$pid" "$job" quick; pst="$STATE"
+    case "$pst" in WAITING|YIELDED|INTERRUPTED) ! superseded "$pid" "$job" || pst=SUPERSEDED;; esac; fi
+  lease_tail_time "$d/LEASE"
+  if [ -z "$force" ] && [ "$pst" = WAITING ] && [ -n "$(unmet "$d/YIELD" "$pid" | grep -v 'cannot check')" ]; then
+    die "job $job waits:$(waits_line "$d/YIELD" "$pid"). Claim it when the prerequisites are met, or add --force --reason \"WHY\""; fi
+  prev=none; if [ -n "$force" ]; then prev="$(lease_holder "$d/LEASE")" || prev=none; fi
+  lease_claim "$d/LEASE" "$who" "$mins" "$force" || { h="$(lease_holder "$d/LEASE")" && held "job $job" "$h" "$d/LEASE"; die "the claim was not recorded: run the command again"; }
+  if is_paused "$d"; then append_line "$d/PAUSED" "resumed: $(stamp) by $who"; fi
+  if [ -n "$force" ]; then append_line "$(PD "$pid")/LOG.md" "$(stamp) FORCED_CLAIM $job by $who (holder before: $prev). Reason: $reason"
+    auto_event FORCED_CLAIM project="$pid" holder="$who" job="$job"; fi
+  echo "CLAIMED $job by $who for $mins min"
+  mins_since "$LT"; case "$pst" in   # evidence: a session goes on with work that another run left
+    INTERRUPTED|APPLY_INTERRUPTED) auto_event INTERRUPTION_RESUMED project="$pid" job="$job" holder="$who" idle_min="$MS"; result_due INTERRUPTION_RESUMED;;
+    YIELDED|WAITING) auto_event YIELD_CONTINUED project="$pid" job="$job" holder="$who" wait_min="$MS";; esac
+  boot_note "$pid" "$who" "$LT"
+}
+# not_mine LEASEFILE PID JOB WHAT: while another holder has a valid lease, release and pause need --holder of that
+# holder, or --reason "WHY" (then a line goes to LOG.md). A lease that ran out, or no lease: no question.
+not_mine(){ local h; h="$(lease_holder "$1")" || return 0; [ "$h" != "$HOLDER" ] || return 0
+  [ -n "$REASON" ] || { echo "ddctl: job $3 is held by $h until $(fmt_epoch "$(lease_until "$1")"). If you are $h, add --holder $h. To $4 it for another session, add --reason \"WHY\"" >&2; exit 4; }
+  append_line "$(PD "$2")/LOG.md" "$(stamp) FORCED_RELEASE $3 by ${HOLDER:-unnamed} ($4, holder before: $h). Reason: $REASON"
+  auto_event FORCED_RELEASE project="$2" job="$3"; }
+cmd_release(){ # release PID JOB [--holder H] [--reason "WHY"]
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local d; d="$(jobdir "$1" "$2")" || exit 2
+  not_mine "$d/LEASE" "$1" "$2" release; lease_release "$d/LEASE"; echo "RELEASED $2"; }
+cmd_progress(){ # progress PID JOB TEXT [--holder H]
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local d; d="$(jobdir "$1" "$2")" || exit 2
+  guard "$d/LEASE" "job $2"; if [ ! -f "$d/MANIFEST.txt" ]; then beat "$d/LEASE" "$d/LEASE" "job $2"; fi
+  append_line "$d/PROGRESS.md" "$(stamp) $(flat "${3:-}")" || die "the progress line was not written to $d/PROGRESS.md. The disk may be full or read-only"
+  mark_busy "$d/LEASE"; signals "$1" "$d/LEASE" "job $2"; }
+cmd_pause(){ # pause PID JOB ["WHY"] [--holder H] [--reason "WHY"]
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local d; d="$(jobdir "$1" "$2")" || exit 2; not_mine "$d/LEASE" "$1" "$2" pause; append_line "$d/PAUSED" "paused: $(stamp) $(flat "${3:-by the user}")"; lease_release "$d/LEASE"; echo "PAUSED $2"; }
+cmd_yield(){ # yield PID JOB "NEXT" [--wait-for TEXT] [--after-job JOB] [--after-time TIME] --holder H: a planned stop with a handoff package
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local d st
+  [ $# -ge 3 ] && [ -n "$3" ] || die "usage: ddctl yield PID JOB \"NEXT\" [--wait-for TEXT] [--after-job JOB] [--after-time TIME] --holder H"
+  d="$(jobdir "$1" "$2")" || exit 2; [ -n "$HOLDER" ] || die "yield needs --holder: the name from claim"; guard "$d/LEASE" "job $2"
+  st="$(job_state "$1" "$2")"; case "$st" in IN_PROGRESS|INTERRUPTED|YIELDED|WAITING|OPEN) ;; *) die "job $2 is $st: only unsealed work can yield";; esac
+  yield_args "${@:4}"; [ ${#YREST[@]} -eq 0 ] || die "unknown option ${YREST[0]}"
+  [ "$YJ" != "$2" ] || die "a job cannot wait for itself"
+  [ "$YJ" = none ] || sealed "$1" "$YJ" || [ -f "$(JD "$1" "$YJ")/TICKET.md" ] || die "no job named $YJ in project $1"
+  mark_busy "$d/LEASE"; append_line "$d/PROGRESS.md" "$(stamp) yielded by $HOLDER. Next: $(flat "$3")"
+  task_put "$d/YIELD" "yielded: $(stamp) by $HOLDER" "next: $3" "wait-for: $YW" "after-job: $YJ" "after-time: $YT" "claims: $(claims_of "$d/LEASE")"
+  sig_end "$d/LEASE" "$1"; lease_release "$d/LEASE" always; echo "YIELDED $2$(waits_line "$d/YIELD" "$1")"; signals "$1" "$d/LEASE" "job $2"
+}
+cmd_wait(){ # wait PID "WHAT" --holder H (the task) | wait PID JOB "WHAT" --holder H: start the idle clock
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local lf what pd h ck
+  valid_pid "${1:-}"; pd="$(PD "$1")"; [ -d "$pd" ] || die "unknown project $1"
+  case $# in 2) lf="$pd/TASK.LEASE"; what="the task"; set -- "$1" "" "$2";; 3) lf="$(jobdir "$1" "$2")/LEASE" || exit 2; what="job $2";; *) die "usage: ddctl wait PID [JOB] \"WHAT IT WAITS FOR\" --holder H";; esac
+  [ -n "$HOLDER" ] || die "wait needs --holder"; h="$(lease_holder "$lf")" || die "$what has no valid lease: claim or take it first"
+  [ "$h" = "$HOLDER" ] || held "$what" "$h" "$lf"
+  append_line "$lf" "W $(now) $HOLDER $(flat "$3")"
+  ck="$(pref checkpoint_minutes 5)"
+  echo "WAITING $what since $(stamp): $(flat "$3"). Save your place now if the wait can last $ck minutes or more (checkpoint_minutes). Run ddctl timer at each check: at WRAP_UP, yield with what the work waits for (agent_max_idle_timeout: $(cap_of agent_max_idle_timeout 1800) seconds)"
+  signals "$1" "$lf" "$what" wait
+}
+# ---------- signals: checkpoint, step, and the timer line on each command with --holder ----------
+# Three more line kinds in a lease log. The readers above (lease_read, run_start, wait_since, mark_busy) skip them.
+#   "S at holder"       a command with --holder ended a step (signals writes it)
+#   "K at holder text"  the holder saved its place (ddctl checkpoint)
+#   "O at holder"       the run passed agent_max_running_timeout (one time for each run)
+# A checkpoint is due when the last S or K line of the run (else its start) is checkpoint_minutes old or more and
+# that line is an S: the holder did work and then waited or worked that long with no save. timer and checkpoint
+# write no S line, and wait writes none after a K, so neither hides a missed save. See NOTES.md of release 1.12.0.
+SIG_OFF=""
+now_set(){ clock; TNOW="$CLK"; }   # -> TNOW, as now gives it, with no subshell
+sig_prefs_load(){ # as prefs_load, with no process start
+  PREFS_LOADED=1; PREFS_TXT=""; [ -f "$ROOT/PREFERENCES.md" ] || return 0; prefs_noread && return 0
+  # One read of the file, then its lines from memory. A pattern on the full text is slower: bash does that in quadratic time (20 ms
+  # and more for 16 KB). Since 1.20.0 not with read -d '': bash then reads one byte for each system call (13,843 calls for a settings
+  # file of 14 KB, 10 ms in a connected folder). $(< file) reads in blocks in one subshell, and starts no program (3 ms there).
+  # A read for each line costs more (27 ms there): bash moves the file position back after each line.
+  local l k t o="" IFS; { t="$(< "$ROOT/PREFERENCES.md")"; } 2>/dev/null
+  IFS=$'\n'; set -f; for l in $t; do case "$l" in *$'\r'*) l="${l//$'\r'/}";; esac
+    case "$l" in [a-z_]*:*) ;; *) continue;; esac; k="${l%%:*}"; case "$k" in *[!a-z_]*) continue;; esac; o="$o${o:+$'\n'}$l"; done; set +f
+  PREFS_TXT="$o"; }
+sig_pref(){ # sig_pref KEY DEFAULT -> PV: as pref, with no subshell
+  local x; PV=""; [ "$PREFS_LOADED" = 1 ] || sig_prefs_load
+  x=$'\n'"$PREFS_TXT"
+  case "$x" in *$'\n'"$1:"*) PV="${x#*$'\n'"$1":}"; PV="${PV%%$'\n'*}"; PV="${PV%%#*}"
+    PV="${PV#"${PV%%[![:space:]]*}"}"; PV="${PV%"${PV##*[![:space:]]}"}";; esac
+  [ -n "$PV" ] || PV="$2"; }
+sig_cap(){ sig_pref "$1" "$2"; if is_num "$PV" && [ "$PV" -ge "$3" ] && [ "$PV" -le "$4" ]; then CAP="$PV"; else CAP="$2"; fi; }   # sig_cap KEY DEFAULT LO HI -> CAP: as cap_of, with no note
+sig_ckmin(){ sig_pref checkpoint_minutes 5; lc_set "$PV"; CKMIN="$LCV"; [ "$CKMIN" = off ] && return 0   # -> CKMIN: 1 to 1440, or off
+  if is_num "$CKMIN" && [ "$CKMIN" -ge 1 ] && [ "$CKMIN" -le 1440 ]; then :; else CKMIN=5; fi; }
+lease_scan(){ # lease_scan LEASEFILE HOLDER: one read of the lease log with no process start. It follows run_start and wait_since.
+  # -> LS_RS: the start of the holder's run, or 0. LS_WS: the start of its open wait, or 0. LS_P: its last S or K line in the
+  # run, else LS_RS. LS_K: 1 when that line is a K. LS_O: 1 when the run has an O line. LS_PW: 1 when a wait of the
+  # holder (ddctl wait) in this run was open at that last S or K line, so the gap after it was a declared wait.
+  local a b c d e x bn cn h="" u=0 lh="" seen=0 s=0 wl="" p=0 k=0 o=0 t pw=0
+  LS_RS=0; LS_WS=0; LS_P=0; LS_K=0; LS_O=0; LS_PW=0; [ -f "$1" ] || return 0
+  while read -r a b c d e x || [ -n "$a" ]; do
+    case "$b" in ''|*[!0-9]*) bn=0;; *) if [ "${#b}" -le 15 ]; then bn=$((10#$b)); else bn=0; fi;; esac
+    case "$a" in
+      holder:) lh="$b";;
+      until:) [ "$seen" = 1 ] || { h="$lh"; u="$bn"; };;
+      C|F) [ -n "$e" ] && [ -z "$x" ] || continue; seen=1
+        case "$c" in ''|*[!0-9]*) cn=0;; *) if [ "${#c}" -le 15 ]; then cn=$((10#$c)); else cn=0; fi;; esac
+        if [ "$a" = F ] || [ "$u" -le "$bn" ] || [ "$h" = "$d" ] || [ -z "$h" ] || [ "$h" = none ]; then
+          if [ "$d" = "$2" ]; then if [ "$h" != "$2" ] || [ "$u" -le "$bn" ]; then s="$bn"; p=0; k=0; o=0; pw=0; fi
+          else s=0; p=0; k=0; o=0; pw=0; fi
+          h="$d"; u="$cn"; fi;;
+      R) seen=1; h=none; u=0; s=0; wl=""; p=0; k=0; o=0; pw=0;;
+      B) wl="";;
+      W) [ "$c" != "$2" ] || wl="$wl $bn";;
+      S) [ "$c" != "$2" ] || [ "$s" -eq 0 ] || { p="$bn"; k=0; pw=0; for t in $wl; do [ "$t" -lt "$s" ] || pw=1; done; };;
+      K) [ "$c" != "$2" ] || [ "$s" -eq 0 ] || { p="$bn"; k=1; };;
+      O) [ "$c" != "$2" ] || [ "$s" -eq 0 ] || o=1;;
+    esac
+  done < "$1"
+  for t in $wl; do [ "$t" -lt "$s" ] || LS_WS="$t"; done
+  LS_RS="$s"; LS_K="$k"; LS_O="$o"; LS_PW="$pw"; if [ "$p" -gt 0 ]; then LS_P="$p"; else LS_P="$s"; fi; }
+sig_state(){ # sig_state: after lease_scan, with no process start -> SIGS: GO, LAST_STEP or WRAP_UP (as timer); SIGRUN, SIGRC
+  local ic mg left idle=0; now_set; SIGRUN=$((TNOW - LS_RS)); [ "$LS_WS" -gt 0 ] && idle=$((TNOW - LS_WS))
+  sig_cap agent_max_idle_timeout 1800 60 86400; ic="$CAP"; sig_cap agent_max_running_timeout 3600 60 86400; SIGRC="$CAP"
+  mg=240; left=$((SIGRC - SIGRUN)); SIGS=GO
+  if [ "$SIGRUN" -ge "$SIGRC" ] || [ "$idle" -ge "$ic" ]; then SIGS=WRAP_UP
+  elif [ "$left" -le $(( SIGRC / 10 > mg ? SIGRC / 10 : mg )) ]; then SIGS=LAST_STEP; fi; }
+ck_due(){ # ck_due: after lease_scan and now_set -> 0 when a save is due (CKMIN set), with the minutes in CKN
+  # Since 1.19.0 a save is due only in a declared wait (ddctl wait) that passed checkpoint_minutes with no save. A gap
+  # with no declared wait is work with no step or a pause between turns: 70 such gaps (2026-11) had no restart in them.
+  sig_ckmin; [ "$CKMIN" != off ] && [ "$LS_K" = 0 ] && [ $((TNOW - LS_P)) -ge $((CKMIN * 60)) ] || return 1
+  CKN=$(( (TNOW - LS_P) / 60 )); CKK=gap; [ "$LS_PW" != 1 ] || CKK=wait; [ "$CKK" = wait ]; }   # CKK: wait (a declared wait) or gap
+sig_end(){ # sig_end LEASEFILE PID: before a command ends the holder's run (yield, seal, finish), record an overrun
+  [ -n "$HOLDER" ] || return 0; case "$HOLDER" in desktop-*) return 0;; esac
+  lease_scan "$1" "$HOLDER"; [ "$LS_RS" -gt 0 ] || return 0; sig_state
+  if [ "$SIGRUN" -ge "$SIGRC" ] && [ "$LS_O" = 0 ]; then auto_event TIMER_OVERRUN "project=$2" "holder=$HOLDER"; append_line "$1" "O $TNOW $HOLDER"; fi; }
+signals(){ # signals PID LEASEFILE WHAT [MODE]: the last action of a command with --holder. MODE: step (the timer line always),
+  # checkpoint (no S line: the command wrote a K), wait (no S line after a K: a wait does no work). In state GO with no
+  # save due, it prints nothing and starts no process. It never changes the exit code of the command.
+  local m="${4:-}" out rl=0 trc; [ -n "$HOLDER" ] && [ -z "$SIG_OFF" ] || return 0
+  run_limit "$1" && rl=1   # max_prompt_hours, or the hours of the prompt: for each holder, also on the computer
+  case "$HOLDER" in desktop-*) if [ "$m" = step ]; then timer_line "$1" "$2" "$3" "$HOLDER"; [ "$rl" = 0 ] || return 7; fi; return 0;; esac
+  lease_scan "$2" "$HOLDER"; boot_note "$1" "$HOLDER" "$LS_P"
+  if [ "$LS_RS" -eq 0 ]; then if [ "$m" = step ]; then timer_line "$1" "$2" "$3" "$HOLDER"; [ "$rl" = 0 ] || return 7; fi; return 0; fi
+  sig_state
+  if [ "$m" != checkpoint ] && ck_due; then
+    echo "CHECKPOINT_DUE: $CKN minutes since your last step. Save your place now, then run ddctl checkpoint."
+    auto_event CHECKPOINT_MISSED "project=$1" "holder=$HOLDER" "minutes=$CKN" "kind=$CKK"; fi
+  case "$m" in checkpoint) ;; wait) [ "$LS_K" = 1 ] || append_line "$2" "S $TNOW $HOLDER";; *) append_line "$2" "S $TNOW $HOLDER";; esac
+  if [ "$SIGRUN" -ge "$SIGRC" ] && [ "$LS_O" = 0 ]; then auto_event TIMER_OVERRUN "project=$1" "holder=$HOLDER"; append_line "$2" "O $TNOW $HOLDER"; fi
+  if [ "$m" = step ]; then timer_line "$1" "$2" "$3" "$HOLDER"; trc=$?; [ "$rl" = 0 ] || return 7; return "$trc"; fi   # step: the exit code of timer, or 7 at RUN_LIMIT
+  [ "$SIGS" = GO ] && return 0
+  out="$(timer_line "$1" "$2" "$3" "$HOLDER")"; case "$out" in WRAP_UP*|*": LAST_STEP. "*) printf '%s\n' "$out";; esac; return 0; }
+sig_target(){ # sig_target PID [JOB] -> SIGLF (the lease log) and SIGWHAT, as timer names them
+  local pd; valid_pid "${1:-}"; pd="$(PD "$1")"; [ -d "$pd" ] || die "unknown project $1"
+  if [ -n "${2:-}" ]; then SIGLF="$(jobdir "$1" "$2")/LEASE" || exit 2; SIGWHAT="job $2"; else SIGLF="$pd/TASK.LEASE"; SIGWHAT="the task"; fi; }
+cmd_checkpoint(){ # checkpoint PID [JOB] "WHAT WAS SAVED" --holder H: the holder saved its place (checkpoint_minutes)
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local h j="" txt
+  case $# in 2) txt="$2";; 3) j="$2"; txt="$3";; *) die "usage: ddctl checkpoint PID [JOB] \"WHAT WAS SAVED\" --holder H";; esac
+  [ -n "$txt" ] || die "usage: ddctl checkpoint PID [JOB] \"WHAT WAS SAVED\" --holder H"
+  [ -n "$HOLDER" ] || die "checkpoint needs --holder: the name from claim or task start"
+  sig_target "$1" "$j"; h="$(lease_holder "$SIGLF")" || die "$SIGWHAT has no valid lease: claim or take it first"
+  [ "$h" = "$HOLDER" ] || held "$SIGWHAT" "$h" "$SIGLF"
+  if [ -n "$j" ]; then [ -f "${SIGLF%/LEASE}/MANIFEST.txt" ] || beat "$SIGLF" "$SIGLF" "$SIGWHAT"
+  elif [ "$(task_get "$(PD "$1")/TASK" status)" = active ]; then beat "$SIGLF" "$SIGLF" "$SIGWHAT"; fi
+  case "$HOLDER" in desktop-*) ;; *) lease_scan "$SIGLF" "$HOLDER"; now_set
+    if [ "$LS_RS" -gt 0 ] && ck_due; then auto_event CHECKPOINT_MISSED "project=$1" "holder=$HOLDER" "minutes=$CKN" "kind=$CKK"; fi;; esac
+  append_line "$SIGLF" "K $(now) $HOLDER $(flat "$txt")" || die "the checkpoint was not written to $SIGLF. The disk may be full or read-only"; echo "CHECKPOINT recorded"
+  signals "$1" "$SIGLF" "$SIGWHAT" checkpoint; }
+cmd_step(){ # step PID JOB "WHAT IS DONE" ["NEXT STEP"] --holder H (progress) | step PID ["WHAT IS DONE"] "NEXT STEP" --holder H (task next, and the log)
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local rc=0 form=job
+  [ -n "$HOLDER" ] || die "step needs --holder: the name from claim or task start"
+  # Three words: the second one is a job name (a date, a time, a short name) or the text of what is done for the task.
+  case "$#:${2:-}" in 2:*) form=task;; 3:[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]-*|4:*) ;; 3:*) form=tasklog;; *) form=bad;; esac
+  case "$form" in
+    task) sig_target "$1"; SIG_OFF=1; cmd_task "$1" next "$2" --holder "$HOLDER" || rc=$?;;
+    tasklog) sig_target "$1"; SIG_OFF=1; cmd_task "$1" next "$3" --holder "$HOLDER" || rc=$?; [ "$rc" -ne 0 ] || cmd_log "$1" "$2";;
+    job) sig_target "$1" "$2"; SIG_OFF=1; cmd_progress "$1" "$2" "$3${4:+ | next: $4}" --holder "$HOLDER" || rc=$?;;
+    *) die "usage: ddctl step PID JOB \"WHAT IS DONE\" [\"NEXT STEP\"] --holder H | ddctl step PID [\"WHAT IS DONE\"] \"NEXT STEP\" --holder H";; esac
+  [ "$rc" -eq 0 ] || return "$rc"
+  SIG_OFF=""; signals "$1" "$SIGLF" "$SIGWHAT" step; }
+cmd_timer(){ # timer PID [JOB] [--holder H]: GO, LAST_STEP or WRAP_UP (exit 7) for an agent in a cloud workspace
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local pd lf what h
+  valid_pid "${1:-}"; pd="$(PD "$1")"; [ -d "$pd" ] || die "unknown project $1"
+  if [ $# -ge 2 ]; then lf="$(jobdir "$1" "$2")/LEASE" || exit 2; what="job $2"; else lf="$pd/TASK.LEASE"; what="the task"; fi
+  local rl=0 trc; run_limit "$1" && rl=1
+  h="$HOLDER"; if [ -z "$h" ]; then h="$(lease_holder "$lf")" || { echo "TIMER $what: no agent holds it now"; [ "$rl" = 0 ] || return 7; return 0; }; fi
+  timer_line "$1" "$lf" "$what" "$h"; trc=$?; [ "$rl" = 0 ] || return 7; return "$trc"
+}
+timer_line(){ # timer_line PID LEASEFILE WHAT HOLDER: the line of ddctl timer. Returns 7 at WRAP_UP
+  local lf="$2" what="$3" h="$4" rs ws t run idle ic rc mg left line; set -- "$1"
+  rs="$(run_start "$lf" "$h")"; [ "$rs" -gt 0 ] || { echo "TIMER $what: $h has no run on it now"; return 0; }
+  t="$(now)"; run=$((t - rs)); ws="$(wait_since "$lf" "$h" "$rs")"; idle=0; [ "$ws" -gt 0 ] && idle=$((t - ws))
+  if [ "$run" -lt 0 ]; then run=0; echo "CLOCK: the clock is before the start of this run"; fi; [ "$idle" -ge 0 ] || idle=0   # never a negative time
+  ic="$(cap_of agent_max_idle_timeout 1800)"; rc="$(cap_of agent_max_running_timeout 3600)"; mg=240
+  line="run=$(fmt_dur "$run")/$(fmt_dur "$rc") idle=$(fmt_dur "$idle")/$(fmt_dur "$ic")"
+  case "$h" in desktop-*) echo "TIMER $what $line: GO. $h runs on the computer, so the time limits do not apply"; return 0;; esac
+  if [ "$run" -ge "$rc" ]; then
+    echo "WRAP_UP $what $line: the running limit (agent_max_running_timeout) is reached. Start no new step. Send the files that are only in the cloud workspace to the computer, then run ddctl yield (a job) or ddctl task $1 yield (the task) with the next step, and stop. A new agent continues"; return 7; fi
+  if [ "$idle" -ge "$ic" ]; then
+    echo "WRAP_UP $what $line: the idle limit (agent_max_idle_timeout) is reached. Send the files that are only in the cloud workspace to the computer, then yield with what the work waits for (--wait-for, --after-job, --after-time), and stop. The next agent opens it when the prerequisites are met"; return 7; fi
+  # LAST_STEP starts at 10% of the cap, and never later than 240 s before it (fixed since 1.15.0): one
+  # device_bash call can last 180 s, and a wrap-up (send the files, yield) needs time too. A smaller margin lets a
+  # step that started at GO pass the cap.
+  left=$((rc - run)); if [ "$left" -le $(( rc / 10 > mg ? rc / 10 : mg )) ]; then
+    echo "TIMER $what $line: LAST_STEP. $(fmt_dur "$left") of running time is left: finish this step, start no long step, then wrap up"; return 0; fi
+  echo "TIMER $what $line: GO"
+}
+# ---------- runs: the time limit of a prompt (max_prompt_hours), and continuous runs (references/long-runs.md) ----------
+# RUN.DUE is a log of lines "UNTIL STATE HOURS SOURCE KIND", and its last line counts. Each change adds a line, with one open of
+# the file and no process start: no step replaces a file, also where deletes are blocked. A new task writes the file again in
+# place when it has 8 lines or more, so that each read stays short (one open costs about 2 ms in a connected folder, and each line
+# about 6 us more). A task adds 1 to 4 lines.
+# UNTIL: the time number when the run must stop (0 after it ended).
+# STATE: active, limit (the limit is reached and on record) or ended. SOURCE: setting (max_prompt_hours) or prompt (the
+# hours that the prompt states). KIND: prompt (each new task: task start) or continuous (ddctl run start). Each command
+# with a holder reads it with one read and no process start. RUN is a key log, as TASK, of a continuous run: its
+# scheduled task (watchdog), the firings of that task (fired), and how the run ended.
+run_read(){ # run_read PID -> RU RST RHR RSRC RK, from RUN.DUE, and RLINES: its number of lines. 1 when the project has no run
+  local x a b c d e; RU=0; RST=ended; RHR=0; RSRC=setting; RK=prompt; RLINES=0   # no test for the file first: in a connected folder each look-up costs about 2 ms
+  { while read -r a b c d e x || [ -n "$a" ]; do [ -n "$a" ] || continue; RU="$a"; RST="$b"; RHR="$c"; RSRC="$d"; RK="$e"; RLINES=$((RLINES + 1)); done < "$ROOT/projects/$1/RUN.DUE"; } 2>/dev/null
+  [ "$RLINES" -gt 0 ] || { RU=0; RST=ended; return 1; }
+  is_num "$RU" || RU=0; is_num "$RHR" || RHR=0   # numbers from a file are checked before use
+  case "$RST" in active|limit) ;; *) RST=ended;; esac; case "$RSRC" in prompt) ;; *) RSRC=setting;; esac; case "$RK" in continuous) ;; *) RK=prompt;; esac; return 0; }
+run_put(){ append_line "$ROOT/projects/$1/RUN.DUE" "$2 $3 $4 $5 $6" || die "the run limit was not written to projects/$1/RUN.DUE. The disk may be full or read-only"; }   # run_put PID UNTIL STATE HOURS SOURCE KIND
+run_hours(){ sig_cap max_prompt_hours 4 1 168; RHMAX="$CAP"; }   # -> RHMAX: max_prompt_hours (1 to 168), else its default
+run_prompt(){ run_hours; now_set; run_put "$1" $((TNOW + RHMAX * 3600)) active "$RHMAX" setting prompt; }   # run_prompt PID: a new prompt: its limit counts from now
+run_newtask(){ # run_newtask PID: a new task ends the run before it (a continuous run gets WATCHDOG_DELETE), and gets its own limit
+  local f="$ROOT/projects/$1/RUN.DUE"
+  if run_read "$1" && [ "$RK" = continuous ] && [ "$RST" != ended ]; then run_stop "$1" "a new task replaced the task"; fi
+  if [ "$RLINES" -lt 8 ]; then run_prompt "$1"; return; fi
+  run_hours; now_set; in_root "$f" || die "refusing write outside handoff root: $f"   # 8 lines or more: start the file again, in place
+  printf '%s\n' "$((TNOW + RHMAX * 3600)) active $RHMAX setting prompt" > "$f" || die "the run limit was not written to projects/$1/RUN.DUE. The disk may be full or read-only"; }
+wd_delete(){ local wd; wd="$(task_get "$1" watchdog)"; case "$wd" in ''|none) ;; *) echo "WATCHDOG_DELETE: the run is over ($2). Delete its scheduled task $wd with delete_trigger, then tell the user";; esac; }   # wd_delete RUNFILE WHY
+run_stop(){ # run_stop PID WHY: the run ends (a pause, the task is done, a new task, ddctl run end)
+  local f; run_read "$1" || return 0; [ "$RST" != ended ] || return 0
+  run_put "$1" 0 ended "$RHR" "$RSRC" "$RK"; [ "$RK" = continuous ] || return 0
+  f="$(PD "$1")/RUN"; [ "$RST" = limit ] || task_put "$f" "status: ended" "ended: $(stamp) $2"
+  append_line "$(PD "$1")/LOG.md" "$(stamp) RUN_ENDED $2"; wd_delete "$f" "$2"; }
+run_limit(){ # run_limit PID: 0 and the RUN_LIMIT line when the run of the task passed its limit. Until then one read and no process start
+  run_read "$1" || return 1; [ "$RST" != ended ] && [ "$RU" -gt 0 ] || return 1; now_set; [ "$TNOW" -ge "$RU" ] || return 1
+  if [ "$RST" = active ]; then run_put "$1" "$RU" limit "$RHR" "$RSRC" "$RK"; RST=limit
+    [ "$RK" != continuous ] || task_put "$(PD "$1")/RUN" "status: ended" "ended: $(stamp) the limit of $RHR hours is reached"
+    append_line "$(PD "$1")/LOG.md" "$(stamp) RUN_LIMIT $RHR hours ($RSRC)"; auto_event RUN_LIMIT "project=$1" "hours=$RHR" "source=$RSRC" "kind=$RK"; fi
+  local by=max_prompt_hours; [ "$RSRC" != prompt ] || by="the hours that the prompt stated"
+  echo "RUN_LIMIT: the work of this prompt reached its limit of $RHR hours ($by). Start no new step. A worker yields its job. The holder of the task saves its place, runs ddctl task $1 pause \"the run limit is reached\", and tells the user what is done and what is left"
+  return 0; }
+cmd_run(){ # run PID start HOURS|default [--prompt] +H | run PID watchdog TRIGGER_ID +H | run PID end "WHY" +H | run PID show
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}
+  valid_pid "${1:-}"; local pd lf act hrs src=setting pr="" o h u wd=none ov; pd="$(PD "$1")"; [ -d "$pd" ] || die "unknown project $1"; lf="$pd/TASK.LEASE"; act="${2:-show}"
+  case "$act" in
+    start) [ $# -ge 3 ] || die "usage: ddctl run PID start HOURS|default [--prompt] --holder H"
+      for o in "${@:4}"; do case "$o" in --prompt) pr=1;; *) die "unknown option $o for run start";; esac; done
+      [ -n "$HOLDER" ] || die "run start needs --holder: the name from task start"
+      [ "$(task_get "$pd/TASK" status)" = active ] || die "the task of $1 is not active: start or take it first"
+      h="$(lease_holder "$lf")" || die "the task has no valid lease: take it first"; [ "$h" = "$HOLDER" ] || held "the task" "$h" "$lf"
+      run_hours
+      case "$3" in
+        default) [ -z "$pr" ] || die "--prompt goes with the hours that the prompt states, not with default"; hrs="$RHMAX";;
+        ''|*[!0-9]*) die "the hours must be a whole number, such as 72, or default (max_prompt_hours: $RHMAX). Whole hours only: no fractions";;
+        0*) die "the hours must be a whole number from 1 up, with no leading zero";;
+        *) [ "${#3}" -le 6 ] || die "the hours must have at most 6 digits"; hrs="$3"; [ -z "$pr" ] || src=prompt
+           if [ "$hrs" -gt "$RHMAX" ]; then   # a prompt can always ask for fewer hours. More only with --prompt and the setting on
+             [ -n "$pr" ] || die "$hrs hours is above max_prompt_hours ($RHMAX). Only hours that the user states in the prompt can go above it: add --prompt"
+             sig_pref enable_user_prompt_to_override_max_prompt_hours on; lc_set "$PV"; ov="$LCV"
+             [ "$ov" = on ] || die "$hrs hours is above max_prompt_hours ($RHMAX), and enable_user_prompt_to_override_max_prompt_hours is not on, so a prompt cannot go above it. Run for at most $RHMAX hours, or tell the user which setting to change"
+           fi;;
+      esac
+      if run_read "$1" && [ "$RK" = continuous ] && [ "$RST" = active ]; then wd="$(task_get "$pd/RUN" watchdog)"; case "$wd" in trig_*) ;; *) wd=none;; esac; fi
+      now_set; u=$((TNOW + hrs * 3600))
+      task_new "$pd/RUN" "kind: continuous" "hours: $hrs" "source: $src" "started: $TNOW" "until: $u" "status: active" "ended: none" "watchdog: $wd" "watchdog-set: $TNOW" "fired: 0" "by: $HOLDER"
+      run_put "$1" "$u" active "$hrs" "$src" continuous
+      append_line "$pd/LOG.md" "$(stamp) RUN_STARTED continuous, $hrs hours ($src), by $HOLDER"
+      echo "RUN STARTED continuous hours=$hrs source=$src until=$(fmt_epoch "$u")"
+      [ "$wd" != none ] || echo "WATCHDOG_DUE: create the hourly scheduled task of the run (references/long-runs.md), then run ddctl run $1 watchdog <id> --holder $HOLDER"
+      signals "$1" "$lf" "the task";;
+    watchdog) [ $# -eq 3 ] || die "usage: ddctl run PID watchdog TRIGGER_ID --holder H"
+      [ -n "$HOLDER" ] || die "run watchdog needs --holder"; guard "$lf" "the task"
+      case "$3" in trig_*) ;; *) die "a scheduled task id starts with trig_";; esac
+      case "${3#trig_}" in ''|*[!A-Za-z0-9_-]*) die "a scheduled task id is trig_ and then letters, digits, _ and -";; esac; [ "${#3}" -le 90 ] || die "a scheduled task id has at most 90 characters"
+      run_read "$1" && [ "$RK" = continuous ] && [ "$RST" = active ] || die "project $1 has no continuous run that is on: run ddctl run $1 start first"
+      now_set; task_put "$pd/RUN" "watchdog: $3" "watchdog-set: $TNOW"; append_line "$pd/LOG.md" "$(stamp) RUN_WATCHDOG $3 by $HOLDER"; echo "RUN WATCHDOG $3"
+      signals "$1" "$lf" "the task";;
+    end) [ $# -eq 3 ] && [ -n "$3" ] || die "usage: ddctl run PID end \"WHY\" --holder H"; [ -n "$HOLDER" ] || die "run end needs --holder"; guard "$lf" "the task"
+      run_read "$1" && [ "$RST" != ended ] || die "project $1 has no run that is on"
+      run_stop "$1" "$(flat "$3")"; echo "RUN ENDED";;
+    show) [ $# -eq 2 ] || die "usage: ddctl run PID show"; run_read "$1" || { echo "no run"; return 0; }
+      echo "kind: $RK"; echo "hours: $RHR ($RSRC)"; echo "state: $RST"
+      if [ "$RU" -gt 0 ]; then now_set; echo "until: $(fmt_epoch "$RU")"; [ "$TNOW" -ge "$RU" ] || echo "left: $(fmt_dur $((RU - TNOW)))"; fi
+      if [ "$RK" = continuous ] && [ -f "$pd/RUN" ]; then task_load "$pd/RUN"
+        echo "watchdog: $(task_get "$pd/RUN" watchdog)"; o="$(task_get "$pd/RUN" fired)"; if is_num "$o" && [ "$o" -gt 0 ]; then echo "last firing: $(fmt_epoch "$o")"; else echo "last firing: none"; fi
+        o="$(task_get "$pd/RUN" ended)"; [ "${o:-none}" = none ] || echo "ended: $o"; fi
+      mon_last "$pd"; if [ "$ML" -gt 0 ]; then echo "monitor: last check $(fmt_epoch "$ML")"; else echo "monitor: none"; fi;;
+    *) die "usage: ddctl run PID start|watchdog|end|show";;
+  esac
+}
+# The local monitor (ddctl monitor) runs in the shell on the computer. That shell stops each program when its call ends,
+# so each agent starts the monitor again: the agent of the run at each wait, and each firing of the scheduled task.
+# The monitor checks the run (its limit, the end of the task), the agent (does a valid lease hold the task), and the
+# scheduled task (did it fire in the last 150 minutes). MONITOR holds the time of its last check, for MONITOR_RESTARTED.
+run_wd(){ local w; w="$(task_get "$1/RUN" watchdog)"; case "$w" in trig_*) echo "$w";; *) echo none;; esac; }   # run_wd PROJECT_DIR: the scheduled task of the run, or none
+mon_last(){ local x; ML=0; [ -f "$1/MONITOR" ] && read -r ML x < "$1/MONITOR" 2>/dev/null; is_num "${ML:-}" || ML=0; }   # mon_last PROJECT_DIR -> ML
+mon_check(){ # mon_check PID PROJECT_DIR -> MOUT (the lines) and MACT: 0 nothing to do, 1 act, 7 the limit is reached
+  local pid="$1" pd="$2" st h n last lf="$2/TASK.LEASE" rf="$2/RUN" un x; MOUT=""; MACT=0
+  run_read "$pid" || { MOUT="RUN_NONE: project $pid has no run. Nothing to watch"; MACT=1; return 0; }
+  [ "$RK" != continuous ] || [ ! -f "$rf" ] || task_load "$rf"
+  if [ "$RST" = ended ]; then MOUT="RUN_ENDED: the run is over"; MACT=1
+    if [ "$RK" = continuous ]; then MOUT="$MOUT ($(task_get "$rf" ended))"; x="$(wd_delete "$rf" "it ended")"; [ -z "$x" ] || MOUT="$MOUT"$'\n'"$x"; fi; return 0; fi
+  st="$(task_get "$pd/TASK" status)"
+  case "$st" in
+    done) MOUT="RUN_DONE: the task is done"; x="$(run_stop "$pid" "the task is done")"; [ -z "$x" ] || MOUT="$MOUT"$'\n'"$x"; MACT=1; return 0;;
+    paused|'') MOUT="RUN_ENDED: the task is ${st:-not there}, so the run ends. Only the user continues it"; x="$(run_stop "$pid" "the task is ${st:-not there}")"; [ -z "$x" ] || MOUT="$MOUT"$'\n'"$x"; MACT=1; return 0;;
+  esac
+  if MOUT="$(run_limit "$pid")"; then MACT=7; if [ "$RK" = continuous ]; then x="$(wd_delete "$rf" "the limit is reached")"; [ -z "$x" ] || MOUT="$MOUT"$'\n'"$x"; fi; return 0; fi
+  now_set; mon_last "$pd"; MOUT=""
+  if [ "$RK" = continuous ] && [ "$ML" -gt 0 ] && [ $((TNOW - ML)) -ge 3900 ]; then MOUT="MONITOR_RESTARTED: the monitor did not run for $(( (TNOW - ML) / 60 )) minutes. It runs again now"$'\n'; fi
+  case "$st" in
+    active) if h="$(lease_holder "$lf")"; then MOUT="${MOUT}RUN_OK: $h holds the task until $(fmt_epoch "$(lease_until "$lf")"). $(fmt_dur $((RU - TNOW))) of the run is left"
+            else lease_last_set "$lf"; MOUT="${MOUT}RESUME_DUE: no agent holds the task since $(fmt_epoch "$LLAST"). Take it: ddctl task $pid take <holder> 30 --continue-run. Then go on from: $(task_get "$pd/TASK" next)"; MACT=1; fi;;
+    yielded) un="$(unmet "$pd/TASK" "$pid")"
+      if [ -n "$(printf '%s\n' "$un" | grep -v 'cannot check')" ]; then MOUT="${MOUT}RUN_WAITING: the task is yielded$(waits_line "$pd/TASK" "$pid")"
+      elif [ -n "$un" ]; then MOUT="${MOUT}RUN_WAITING: the task waits for what ddctl cannot check$(waits_line "$pd/TASK" "$pid"). Take it with --continue-run only when you can see that this is met"
+      else MOUT="${MOUT}RESUME_DUE: the task is yielded and ready. Take it: ddctl task $pid take <holder> 30 --continue-run. Then go on from: $(task_get "$pd/TASK" next)"; MACT=1; fi;;
+    handoff) MOUT="${MOUT}RESUME_DUE: the task is handed off. Take it: ddctl task $pid take <holder> 30 --continue-run. Then go on from: $(task_get "$pd/TASK" next)"; MACT=1;;
+  esac
+  if [ "$RK" = continuous ]; then last="$(task_get "$rf" watchdog)"
+    if [ -z "$last" ] || [ "$last" = none ]; then MOUT="$MOUT"$'\n'"WATCHDOG_DUE: the run has no scheduled task. Create the hourly scheduled task (references/long-runs.md), then run ddctl run $pid watchdog <id> --holder <holder>"; MACT=1
+    else n="$(num "$(task_get "$rf" fired)" 0)"; h="$(num "$(task_get "$rf" watchdog-set)" 0)"; [ "$h" -le "$n" ] || n="$h"
+      if [ $((TNOW - n)) -ge 9000 ]; then MOUT="$MOUT"$'\n'"WATCHDOG_STALE: the scheduled task $last did not fire for $(( (TNOW - n) / 60 )) minutes. Check it with list_triggers. If it is gone or off, create a new one, then run ddctl run $pid watchdog <new id> --holder <holder>"; MACT=1; fi; fi; fi
+  return 0; }
+cmd_monitor(){ # monitor PID [--seconds S] [--fired] [--holder H]: the local monitor of a run. One check, or a check each 30 s for S seconds
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}
+  valid_pid "${1:-}"; local pid="$1" pd secs=0 fired="" last="" t0 w lf h; pd="$(PD "$1")"; [ -d "$pd" ] || die "unknown project $1"; shift; lf="$pd/TASK.LEASE"
+  while [ $# -gt 0 ]; do case "$1" in
+    --seconds) [ $# -ge 2 ] && is_num "$2" && [ "$2" -le 170 ] || die "--seconds takes a whole number from 0 to 170: a device_bash call stops after 180 seconds"; secs="$2"; shift 2;;
+    --fired) fired=1; shift;;
+    *) die "usage: ddctl monitor PID [--seconds S] [--fired] [--holder H]";; esac; done
+  if [ -n "$fired" ] && run_read "$pid" && [ "$RK" = continuous ] && [ "$RST" = active ]; then now_set; task_put "$pd/RUN" "fired: $TNOW"; fi   # a firing of the scheduled task: on record
+  if [ -n "$HOLDER" ] && h="$(lease_holder "$lf")" && [ "$h" = "$HOLDER" ] && [ $(( $(lease_until "$lf") - $(now) )) -lt 600 ]; then lease_claim "$lf" "$HOLDER" 30 >/dev/null || :; fi   # the agent of the run keeps its lease while it watches
+  t0="$SECONDS"
+  while :; do
+    mon_check "$pid" "$pd"; [ "$MOUT" = "$last" ] || printf '%s\n' "$MOUT"; last="$MOUT"
+    now_set; in_root "$pd/MONITOR" && { printf '%s %s\n' "$TNOW" "${HOLDER:--}" > "$pd/MONITOR"; } 2>/dev/null || :   # in place: a torn line only drops one MONITOR_RESTARTED note
+    [ "$MACT" = 0 ] || break; w=$(( secs - (SECONDS - t0) )); [ "$w" -gt 0 ] || break; [ "$w" -le 30 ] || w=30; sleep "$w"
+  done
+  [ -z "$HOLDER" ] || signals "$pid" "$lf" "the task" checkpoint
+  [ "$MACT" != 7 ] || return 7; return 0; }
+# real-world-results/<chat id>.md: each time the plugin helped in a real chat, or missed. For the development
+# and monitoring of the plugin. A chat writes only its own file. Any chat may read the whole folder, the files of
+# other chats included, but only to measure the plugin's real-world effect and performance, never as a memory of
+# tasks. A read goes through "ddctl results", with a purpose, and is on record in READS.log. The setting
+# results_reading can limit or stop reads, and real_world_results: off stops the record. The entries hold what
+# happened, never task text. No entry is changed later: a CORRECTION entry corrects an earlier one.
+RESULT_EVENTS="RESTART_RECOVERED INTERRUPTION_RESUMED YIELD_CONTINUED GUARD_REFUSED ROLLBACK TRANSFER_CAUGHT MISS OTHER CORRECTION"
+valid_chat(){ one_line "$1" && printf '%s' "$1" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$' || die "bad chat id: $1 (use letters, digits, dash, underscore)"; }
+cmd_result(){ # result CHAT_ID EVENT "WHAT HAPPENED" [--did TEXT] [--project PID] [--session LINK] [--needed ANSWER]
+  # A CORRECTION can name the wrong entry: --corrects "TIME EVENT [N]" [--in-chat CHAT_ID] [--event EVENT|NONE] [--needed ANSWER].
+  # The summary then applies it. The wrong entry stays as it is, and the correction goes into the file of this chat.
+  [ $# -ge 3 ] || die "usage: ddctl result CHAT_ID EVENT \"WHAT HAPPENED\" [--did \"WHAT THE PLUGIN DID\"] [--project PID] [--session LINK] [--needed yes|no|unknown]. EVENT: $RESULT_EVENTS. A CORRECTION can also take --corrects \"TIME EVENT [N]\" [--in-chat CHAT_ID] [--event EVENT|NONE]"
+  local chat="$1" ev="$2" what="$3" did=none proj=none sess=none need="" dir f cor="" inc="" rev="" rneed="" tc="" ct="" ce="" cn="" cx="" m NL=$'\n'; shift 3
+  valid_chat "$chat"
+  case " $RESULT_EVENTS " in *" $ev "*) ;; *) die "EVENT must be one of: $RESULT_EVENTS";; esac
+  if [ "$(pref real_world_results off)" = off ]; then echo "RESULTS_OFF: real_world_results is off in PREFERENCES.md, so nothing was recorded"; return 0; fi
+  while [ $# -gt 0 ]; do [ $# -ge 2 ] || die "option $1 needs a value"
+    case "$1" in --did) did="$(flat "$2")";; --project) valid_pid "$2"; proj="$2";; --session) sess="$(flat "$2")";;
+      --needed) case "$2" in yes|no|unknown) need="$2";; *) die "--needed takes yes, no or unknown: were the records needed for what happened? Nothing was recorded";; esac;;
+      --corrects) cor="$(flat "$2")";; --in-chat) valid_chat "$2"; inc="$2";; --event) rev="$2";;
+      *) die "unknown option $1";; esac; shift 2; done
+  dir="$ROOT/real-world-results"
+  if [ "$ev" != CORRECTION ]; then [ -z "$cor$inc$rev" ] || die "--corrects, --in-chat and --event go only with the event CORRECTION. Nothing was recorded"
+  elif [ -z "$cor" ]; then [ -z "$inc$rev$need" ] || die "a CORRECTION with --in-chat, --event or --needed must name the wrong entry: --corrects \"TIME EVENT\". Nothing was recorded"
+  else read -r ct ce cn cx <<< "$cor"
+    case "$ct" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]Z) ;; *) die "--corrects takes \"TIME EVENT [N]\", with the time as the heading of the wrong entry shows it, such as 2026-11-30T03:37Z. Nothing was recorded";; esac
+    case " $RESULT_EVENTS " in *" $ce "*) [ "$ce" != CORRECTION ] || die "a CORRECTION corrects an entry of another event. To change a correction, correct the entry again: the later correction wins. Nothing was recorded";;
+      *) die "--corrects: the event of the wrong entry must be one of: $RESULT_EVENTS. Nothing was recorded";; esac
+    case "$cn" in ''|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) die "--corrects: N is the number of the entry among the entries with that time and event (1 to 999). Nothing was recorded";; esac
+    [ -z "$cx" ] || die "--corrects takes \"TIME EVENT [N]\" and no more words. Nothing was recorded"
+    case "$rev" in ''|NONE) ;; *) case " $RESULT_EVENTS " in *" $rev "*) [ "$rev" != CORRECTION ] || die "--event cannot be CORRECTION. Nothing was recorded";;
+      *) die "--event takes the right event, one of: $RESULT_EVENTS, or NONE when the entry is no event of the plugin. Nothing was recorded";; esac;; esac
+    tc="${inc:-$chat}"; [ -f "$dir/$tc.md" ] && [ ! -L "$dir/$tc.md" ] || die "no results file for chat $tc. Nothing was recorded"
+    m="$(grep -c -x -F -e "## $ct $ce" "$dir/$tc.md")"
+    [ "$m" -gt 0 ] || die "chat $tc has no entry \"## $ct $ce\". Nothing was recorded"
+    [ -z "$cn" ] || [ "$cn" -le "$m" ] || die "chat $tc has $m entries \"## $ct $ce\", so there is no entry $cn. Nothing was recorded"
+    rneed="$need"; need=""; fi
+  [ "${#what}" -le 600 ] || die "WHAT HAPPENED has ${#what} characters: the limit is 600. Nothing was recorded"
+  [ "${#did}" -le 600 ] || die "--did has ${#did} characters: the limit is 600. Nothing was recorded"
+  mkd "$dir"; f="$dir/$chat.md"
+  [ -f "$f" ] || printf '%s\n' "# Real-world results for chat $chat" "" \
+    "Each entry is one time that Durable Dispatch helped in this chat, or, for MISS, one time that it did not." \
+    "ddctl writes this file with: ddctl result. It holds what happened, never task text or file content." \
+    "Chats only add entries here. No entry is changed later: a wrong entry gets a CORRECTION entry after it." \
+    "A chat reads this folder only with ddctl results, only to measure how well the plugin works, and each read is on record in READS.log." | excl_write "$f" 2>/dev/null || true
+  in_root "$f" || die "refusing write outside handoff root: $f"
+  # One append for the entry and its correction lines, so that a stop cannot leave a correction with no target
+  printf '\n## %s %s\n- What happened: %s\n- What the plugin did: %s\n- Project: %s\n- Session: %s\n- ddctl: %s\n%s' \
+    "$(stamp)" "$ev" "$(flat "$what")" "$did" "$proj" "$sess" "$DDCTL_VERSION" \
+    "${cor:+- Corrects: $tc $ct $ce${cn:+ $cn}$NL}${rev:+- Right event: $rev$NL}${rneed:+- Right needed: $rneed$NL}" >> "$f"
+  [ -z "$need" ] || printf -- '- Needed: %s\n' "$need" >> "$f"   # were the records needed for this? The honest half of each proof of value
+  echo "RESULT $ev recorded in real-world-results/$chat.md"
+}
+cmd_results(){ # results --summary | --show [CHAT_ID], with --purpose "WHY" [--chat CHAT_ID] [--user-asked]. Only to measure the plugin.
+  local what="" target="" purpose="" chat=unknown asked="" mode dir e n c f sm l nd="" fs=()
+  while [ $# -gt 0 ]; do case "$1" in
+    --summary) what=summary; shift;;
+    --show) what=show; shift; case "${1:-}" in ''|--*) ;; *) valid_chat "$1"; target="$1"; shift;; esac;;
+    --purpose) [ $# -ge 2 ] || die "--purpose needs a text"; purpose="$(flat "$2")"; shift 2;;
+    --chat) [ $# -ge 2 ] || die "--chat needs the id of this chat"; valid_chat "$2"; chat="$2"; shift 2;;
+    --user-asked) asked=1; shift;;
+    *) die "unknown option $1";; esac; done
+  [ -n "$what" ] || die "usage: ddctl results --summary | --show [CHAT_ID], with --purpose \"WHY\" [--chat CHAT_ID] [--user-asked] (only to measure the plugin's real-world effect and performance)"
+  mode="$(pref results_reading measure)"
+  case "$mode" in
+    never) die "refusing: results_reading is never in PREFERENCES.md, so no chat reads the results. The user can open the files";;
+    ask) [ -n "$asked" ] || die "refusing: results_reading is ask in PREFERENCES.md. Ask the user first. After the user's yes in this chat, add --user-asked";;
+  esac
+  [ "$(printf '%s' "$purpose" | wc -w | tr -d ' ')" -ge 3 ] || die "results needs --purpose \"WHY\": say in three words or more what you measure. ddctl records each read in real-world-results/READS.log"
+  dir="$ROOT/real-world-results"
+  [ -d "$dir" ] || { echo "RESULTS: no entries yet"; return 0; }
+  [ -z "$target" ] || [ -f "$dir/$target.md" ] || die "no results file for chat $target"
+  # No read without a record: the line goes into READS.log before ddctl prints an entry.
+  append_line "$dir/READS.log" "$(stamp) chat=$chat read=$what${target:+ $target}${asked:+ user-asked} purpose: $purpose" || die "the read was not recorded, so nothing is shown"
+  if [ "$what" = show ]; then
+    for f in "$dir"/*.md; do [ -f "$f" ] && [ ! -L "$f" ] || continue
+      [ -z "$target" ] || [ "$f" = "$dir/$target.md" ] || continue
+      echo "FILE ${f##*/}"; cat -- "$f"; echo; done
+    # The lines that ddctl wrote by itself hold codes and counts only. They come after the chats, and not with a CHAT_ID
+    [ -n "$target" ] || [ ! -f "$dir/AUTO.log" ] || [ -L "$dir/AUTO.log" ] || { echo "FILE AUTO.log"; cat -- "$dir/AUTO.log"; }
+    return 0; fi
+  c="$(find "$dir" -maxdepth 1 -name '*.md' -type f | wc -l | tr -d ' ')"
+  echo "RESULTS: $c chats"
+  for f in "$dir"/*.md; do [ ! -f "$f" ] || fs+=("$f"); done   # the files of the chats, and /dev/null below: awk then never reads its input
+  # The counts apply each correction that names its entry (--corrects): the later correction wins, and an entry with
+  # the right event NONE is not counted. A CORRECTION with no target is text only and changes no count.
+  sm="$(awk -v EVS="$RESULT_EVENTS" '
+    FNR == 1 { ch = FILENAME; sub(/^.*\//, "", ch); sub(/\.md$/, "", ch); cur = 0 }
+    /^## [0-9TZ:-]+ [A-Z_]+$/ { n++; cur = n; C[n] = ch; T[n] = $2; E[n] = $3; k = ch SUBSEP $2 SUBSEP $3; O[n] = ++ord[k]; next }
+    cur && /^- Needed: (yes|no|unknown)$/ { N[cur] = $3; next }
+    cur && /^- Corrects: [A-Za-z0-9_-]+ [0-9TZ:-]+ [A-Z_]+( [0-9]+)?$/ { X[cur] = $3 SUBSEP $4 SUBSEP $5; XN[cur] = $6 + 0; next }
+    cur && /^- Right event: [A-Z_]+$/ { RE[cur] = $4; next }
+    cur && /^- Right needed: (yes|no|unknown)$/ { RN[cur] = $4; next }
+    END {
+      for (i = 1; i <= n; i++) { ev[i] = E[i]; nd[i] = N[i] }
+      for (j = 1; j <= n; j++) { if (E[j] != "CORRECTION") continue
+        if (X[j] == "") { tx++; continue }
+        hit = 0
+        for (i = 1; i <= n; i++) { if (E[i] == "CORRECTION" || (C[i] SUBSEP T[i] SUBSEP E[i]) != X[j] || (XN[j] && O[i] != XN[j])) continue
+          hit = 1
+          if (RE[j] != "" && (T[j] > EBT[i] || (T[j] == EBT[i] && j > EBJ[i]))) { EBT[i] = T[j]; EBJ[i] = j; ev[i] = RE[j] }
+          if (RN[j] != "" && (T[j] > NBT[i] || (T[j] == NBT[i] && j > NBJ[i]))) { NBT[i] = T[j]; NBJ[i] = j; nd[i] = RN[j] } }
+        if (!hit) um++ }
+      for (i = 1; i <= n; i++) {
+        if (E[i] == "CORRECTION") { cc++; cnt["CORRECTION"]++; continue }
+        if (ev[i] != E[i] || nd[i] != N[i]) ch2++
+        if (ev[i] == "NONE") { vd++; continue }
+        cnt[ev[i]]++; if (nd[i] != "") { na[nd[i]]++; nn++ } }
+      m = split(EVS, L, " "); for (i = 1; i <= m; i++) if (cnt[L[i]] > 0) print L[i] ": " cnt[L[i]]
+      if (cc) printf "CORRECTED: entries=%d not_counted=%d text_only=%d unmatched=%d\n", ch2, vd, tx, um
+      if (nn) printf "NEEDED: yes=%d no=%d unknown=%d\n", na["yes"], na["no"], na["unknown"] }' ${fs[@]+"${fs[@]}"} /dev/null)"
+  while IFS= read -r l; do case "$l" in NEEDED:*) nd="$l";; ?*) printf '%s\n' "$l";; esac; done <<< "$sm"
+  if [ -f "$dir/AUTO.log" ] && [ ! -L "$dir/AUTO.log" ]; then echo "AUTO:"
+    awk '$2 ~ /^[A-Z_]+$/ { n[$2]++ } END { for (e in n) print e ": " n[e] }' "$dir/AUTO.log" | sort
+    # One line of evidence in three classes: work that went on from the records, steps that ddctl refused, and rules that were missed
+    awk '$2 ~ /^(HANDOFF_APPLIED|HANDOFF_TAKEN|INTERRUPTION_RESUMED|YIELD_CONTINUED|APPLY_RECOVERED|RESTART_SEEN|RESTORED|ROLLBACK|TRANSFER_CAUGHT|CHECKPOINT_USED)$/ { h++ }
+         $2 == "GUARD_REFUSED" { r++ } $2 ~ /^(CHECKPOINT_MISSED|TIMER_OVERRUN|FORCED_CLAIM|FORCED_RELEASE)$/ { m++ }
+         END { printf "VALUE: helped=%d refused=%d missed=%d\n", h, r, m }' "$dir/AUTO.log"
+    # The missed saves, split by what ddctl knows of each gap: a restart of the same holder in the same minute (work was
+    # at risk), a declared wait (kind=wait) or no declared wait (kind=gap), and the minutes. Lines before 1.18.0 have no kind.
+    awk '{ p = ""; h = ""; mi = ""; k = ""
+           for (i = 3; i <= NF; i++) { if ($i ~ /^project=/) p = $i; else if ($i ~ /^holder=/) h = $i
+             else if ($i ~ /^minutes=[0-9]+$/) mi = substr($i, 9) + 0; else if ($i ~ /^kind=/) k = substr($i, 6) } }
+         $2 == "RESTART_SEEN" { R[$1 SUBSEP p SUBSEP h] = 1; next }
+         $2 != "CHECKPOINT_MISSED" { next }
+         { t++; MK[t] = $1 SUBSEP p SUBSEP h
+           if (k == "wait") w++; else if (k == "gap") g++; else nk++
+           if (mi == "") nm++; else if (mi < 10) a++; else if (mi < 30) b++; else c++ }
+         END { if (!t) exit; for (i = 1; i <= t; i++) if (MK[i] in R) r++
+           printf "MISSED_SAVES: total=%d restart=%d wait=%d gap=%d not_recorded=%d\n", t, r, w, g, nk
+           printf "MISSED_SAVE_MINUTES: under_10=%d 10_to_29=%d 30_up=%d not_recorded=%d\n", a, b, c, nm }' "$dir/AUTO.log"; fi
+  [ -z "$nd" ] || echo "$nd"
+}
+cmd_log(){ valid_pid "$1"; append_line "$(PD "$1")/LOG.md" "$(stamp) $(flat "${2:-}")"; }
+# TASK is an append-only list of "key: value" lines. The last line for a key is its value.
+TG_F=""; TG_L=()
+task_load(){ # task_load FILE: read FILE one time, into lines, for the task_get calls of this command. task_put and task_new drop the copy
+  local c t="" IFS; TG_F=""; TG_L=(); [ -f "$1" ] && [ -r "$1" ] || return 0
+  while IFS= read -r -d '' c || [ -n "$c" ]; do t="$t$c"; c=""; done < "$1"; IFS=$'\n'; set -f; TG_L=($t); set +f; TG_F="$1"; }
+task_get(){ # task_get FILE KEY: the last value of KEY. It starts no other program and reads FILE one time, then takes the lines from memory.
+  # No pattern on the full text: bash does that in quadratic time (700 ms for 11 keys of a file of 380 lines).
+  local i c v="" t="" k="$2: " IFS
+  if [ "$TG_F" = "$1" ]; then for ((i=${#TG_L[@]}-1; i>=0; i--)); do case "${TG_L[i]}" in "$k"*) v="${TG_L[i]#"$k"}"; break;; esac; done
+  else [ -f "$1" ] && [ -r "$1" ] || return 0; while IFS= read -r -d '' c || [ -n "$c" ]; do t="$t$c"; c=""; done < "$1"
+    IFS=$'\n'; set -f; for c in $t; do case "$c" in "$k"*) v="${c#"$k"}";; esac; done; set +f; fi
+  [ -z "$v" ] || printf '%s\n' "$v"; }
+ruled(){ awk '/^ruled-out: --$/{n=0; next} /^ruled-out: /{a[++n]=$0} END{for(i=1;i<=n;i++)print a[i]}' "$1" 2>/dev/null; }   # dead ends of the current task
+task_put(){ # task_put FILE "key: value"...  One append for all lines, so a stop cannot leave half of them.
+  local f="$1" out="" kv; shift; in_root "$f" || die "refusing write outside handoff root: $f"
+  for kv in "$@"; do out="$out$(flat "$kv")"$'\n'; done; TG_F=""; printf '%s' "$out" >> "$f"
+}
+task_new(){ # task_new FILE "key: value"...  A new task starts a new file, so that the file does not grow with each task. One write for all lines
+  local f="$1" out="" kv; shift; in_root "$f" || die "refusing write outside handoff root: $f"
+  for kv in "$@"; do out="$out$(flat "$kv")"$'\n'; done; printf '%s' "$out" | atomic_write "$f" || die "write refused"; TG_F=""
+}
+run_take_ok(){ # run_take_ok PID STATUS NEW_PROMPT CONTINUE_RUN: stop a take that would pass the limit of the run, before any change
+  local due=0; run_read "$1" || { [ -z "$4" ] || die "RUN_ENDED: project $1 has no continuous run, so a scheduled firing does not take its task. Delete the scheduled task (delete_trigger)"; return 0; }
+  now_set; [ "$RST" = limit ] && due=1; [ "$RST" = active ] && [ "$RU" -gt 0 ] && [ "$TNOW" -ge "$RU" ] && due=1
+  if [ -n "$4" ]; then
+    [ "$RK" = continuous ] && [ "$RST" != ended ] || die "RUN_ENDED: the run of project $1 is over or is not a continuous run, so a scheduled firing does not take its task. Delete the scheduled task (delete_trigger)"
+    [ "$due" = 0 ] || die "RUN_LIMIT: the run of project $1 reached its limit of $RHR hours, so a scheduled firing does not take its task. Run ddctl monitor $1 and do what it prints"
+    return 0; fi
+  [ -z "$3" ] || return 0
+  # A plain take after the limit counts as a new prompt, unless an agent of this prompt saw RUN_LIMIT (state limit) and did not pause
+  case "$2" in active|yielded|handoff) [ "$RST" != limit ] || die "RUN_LIMIT: the work of this prompt reached its limit of $RHR hours. Pause the task (ddctl task $1 pause), or, when a new prompt of the user continues it, take it with --new-prompt";; esac; return 0; }
+run_taken(){ # run_taken PID [NEW_PROMPT]: after a take, a new prompt, a task with no run on, or a run past its limit, gets a new limit
+  if [ -n "${2:-}" ] || ! run_read "$1" || [ "$RST" != active ] || { now_set; [ "$TNOW" -ge "$RU" ]; }; then run_stop "$1" "a new prompt took the task"; run_prompt "$1"; fi; }
+cmd_task(){ # task PID start HOLDER MIN TEXT | take HOLDER MIN [--new-prompt|--continue-run] | renew HOLDER MIN | next TEXT | ruled-out TEXT | handoff [NEXT] | yield NEXT [...] | pause [WHY] | done | show   [--holder H]
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}
+  valid_pid "${1:-}"; local pd f lf nlf act st h k v old np="" cr="" o i=5; pd="$(PD "$1")"; [ -d "$pd" ] || die "unknown project $1"; f="$pd/TASK"; act="${2:-show}"
+  # --new-prompt: a new prompt of the user takes the task, so the limit of the prompt counts again from now.
+  # --continue-run: a scheduled firing of a continuous run takes it (references/long-runs.md): only while that run is on.
+  case "$act" in start) i=6;; take) ;; *) i=99;; esac
+  for o in "${@:i}"; do case "$act $o" in "take --new-prompt") np=1;; "take --continue-run") cr=1;; *) die "unknown option $o for task $act";; esac; done
+  [ -z "$np" ] || [ -z "$cr" ] || die "--new-prompt and --continue-run do not go together"
+  nlf="$pd/TASK.LEASE"; lf="$nlf"; [ -f "$lf" ] || lf="$f"      # ddctl 1.1.0 kept the lease inside TASK
+  task_load "$f"
+  st="$(task_get "$f" status)"
+  case "$act" in
+    start|take|renew)
+      if [ "$act" = start ]; then [ $# -ge 5 ] || die "usage: ddctl task PID start HOLDER MINUTES TEXT"
+      else [ $# -ge 4 ] || die "usage: ddctl task PID $act HOLDER MINUTES"; fi
+      valid_holder "$3"; valid_min "$4"
+      case "$act $st" in start*|"take active"|"take handoff"|"take paused"|"take yielded"|"renew active") ;;
+        take*) die "no unfinished task for $1";; renew*) die "the task is ${st:-not started}, not active: use ddctl task $1 take";; esac
+      if h="$(lease_holder "$lf")" && [ "$h" != "$3" ]; then held "the task" "$h" "$lf"; fi
+      local old_same=0; case "$act $st" in "start active"|"start handoff"|"start paused"|"start yielded") old="$(task_get "$f" task)"; [ "$old" != "$(flat "$5")" ] || old_same=1;; esac   # start of the same task: a take
+      if [ "$st" = yielded ] && [ "$act" != renew ] && [ -z "$FORCE" ] && [ -n "$(unmet "$f" "$1" | grep -v 'cannot check')" ] && { [ "$act" = take ] || [ "$(task_get "$f" task)" = "$(flat "${5:-}")" ]; }; then
+        die "the task waits:$(waits_line "$f" "$1"). Take it when the prerequisites are met, or add --force"; fi
+      if [ "$act" = take ] || { [ "$act" = start ] && [ "$old_same" = 1 ]; }; then run_take_ok "$1" "$st" "$np" "$cr"; fi
+      local live=0 tlt; lease_holder "$lf" >/dev/null && live=1; lease_tail_time "$lf"; tlt="$LT"
+      lease_claim "$nlf" "$3" "$4" || { h="$(lease_holder "$nlf")" && held "the task" "$h" "$nlf"; die "the claim was not recorded: run the command again"; }
+      old="$(task_get "$f" task)"
+      case "$act" in
+        start) case "$st" in active|handoff|paused|yielded)
+                 if [ "$old_same" = 1 ]; then task_put "$f" "status: active" "taken: $(stamp) by $3"; run_taken "$1"; echo "TASK TAKEN | next: $(task_get "$f" next)"; ruled "$f"
+                   task_resumed "$1" "$3" "$st" "$live" "$tlt"; boot_note "$1" "$3" "$tlt"; return 0; fi
+                 append_line "$pd/LOG.md" "$(stamp) REPLACED_TASK ($st) $old | next: $(task_get "$f" next)";; esac
+               task_new "$f" "task: $5" "status: active" "started: $(stamp)" "next: start" "snapshot: none" "updated: none" "paused: none" "finished: none" "ruled-out: --"; calls_reset "$1"; run_newtask "$1"; echo "TASK STARTED";;
+        take) task_put "$f" "status: active" "taken: $(stamp) by $3"; run_taken "$1" "$np"; echo "TASK TAKEN: $old | next: $(task_get "$f" next)"; ruled "$f"; task_resumed "$1" "$3" "$st" "$live" "$tlt";;
+        renew) echo "TASK RENEWED";;
+      esac
+      boot_note "$1" "$3" "$tlt";;
+    next) [ -f "$f" ] || die "no task for $1"; guard "$lf" "the task"; if [ "$st" = active ]; then beat "$lf" "$nlf" "the task"; fi
+      task_put "$f" "next: ${3:-}" "updated: $(stamp)" || die "the next step was not written to $f. The disk may be full or read-only"; mark_busy "$nlf"; echo "TASK NEXT"
+      # Lesson from the makieali handoff skill: the next step must be one action that can start cold.
+      if [ "$(printf '%s' "${3:-}" | wc -w)" -lt 4 ]; then echo "ddctl: note: name the file and the command in the next step, so that a new session can start with no other context" >&2; fi
+      signals "$1" "$nlf" "the task";;
+    ruled-out) [ -f "$f" ] && [ -n "${3:-}" ] || die "usage: ddctl task PID ruled-out \"APPROACH: WHY IT FAILED\""; guard "$lf" "the task"
+      task_put "$f" "ruled-out: $3"; echo "TASK RULED OUT"; signals "$1" "$nlf" "the task";;
+    pause) [ -f "$f" ] || die "no task for $1"; task_put "$f" "status: paused" "paused: $(stamp) ${3:-by the user}"; lease_release "$nlf" always; echo "TASK PAUSED"; run_stop "$1" "the task is paused";;
+    handoff) [ -f "$f" ] || die "no task for $1"; guard "$lf" "the task"
+      task_put "$f" "status: handoff" "next: ${3:-validate and apply the submitted jobs}"; lease_release "$nlf" always; echo "TASK HANDED OFF";;
+    yield) [ -f "$f" ] && [ -n "${3:-}" ] || die "usage: ddctl task PID yield \"NEXT\" [--wait-for TEXT] [--after-job JOB] [--after-time TIME] --holder H"
+      case "$st" in active|yielded) ;; *) die "the task is ${st:-not started}, not active";; esac
+      [ -n "$HOLDER" ] || die "yield needs --holder: the name from task start"; guard "$lf" "the task"
+      yield_args "${@:4}"; [ ${#YREST[@]} -eq 0 ] || die "unknown option ${YREST[0]}"
+      [ "$YJ" = none ] || sealed "$1" "$YJ" || [ -f "$(JD "$1" "$YJ")/TICKET.md" ] || die "no job named $YJ in project $1"
+      mark_busy "$nlf"
+      task_put "$f" "status: yielded" "next: $3" "wait-for: $YW" "after-job: $YJ" "after-time: $YT" "yielded: $(stamp) by $HOLDER" "updated: $(stamp)"
+      sig_end "$nlf" "$1"; lease_release "$nlf" always; echo "TASK YIELDED$(waits_line "$f" "$1")"; signals "$1" "$nlf" "the task";;
+    "done") [ -f "$f" ] || die "no task for $1"; guard "$lf" "the task"; task_put "$f" "status: done" "finished: $(stamp)"; lease_release "$nlf" always
+      calls_done "$1"; echo "TASK DONE"; run_stop "$1" "the task is done";;
+    show) [ -f "$f" ] || { echo "no task"; return 0; }
+      for k in task status next started updated snapshot paused yielded wait-for finished; do v="$(task_get "$f" "$k")"; case "$v" in ''|none) ;; *) echo "$k: $v";; esac; done
+      [ "$st" != yielded ] || { v="$(unmet "$f" "$1" | tr '\n' ';' | sed 's/;$//; s/;/; /g')"; [ -z "$v" ] || echo "not met: $v"; }
+      ruled "$f"
+      if h="$(lease_holder "$lf")"; then echo "holder: $h"; echo "until: $(fmt_epoch "$(lease_until "$lf")")"; else echo "holder: none"; fi
+      if run_read "$1" && [ "$RST" != ended ]; then v=""; [ "$RST" = active ] || v=", limit reached"; echo "run: $RK, $RHR hours ($RSRC), until $(fmt_epoch "$RU")$v"; fi;;
+    *) die "usage: ddctl task PID start|take|renew|next|ruled-out|handoff|yield|pause|done|show";;
+  esac
+}
+
+check_changes(){ # check_changes JOBDIR -> 0 if CHANGES.txt is complete and consistent
+  local d="$1" kind base target path bad=0 count=0 dup pdel
+  pdel="$(pref project_deletes ask)"   # read once, not once for each line
+  [ -f "$d/CHANGES.txt" ] || { echo "missing CHANGES.txt"; return 1; }
+  dup="$(changes "$d" | while read -r kind base target path; do printf '%s\n' "$path"; done | tr 'A-Z' 'a-z' | sort | uniq -d | head -n 1)"
+  [ -z "$dup" ] || { echo "two lines name the same file (letter case ignored): $dup"; return 1; }
+  while read -r kind base target path; do
+    count=$((count+1))
+    relpath_ok "$path" || { echo "unsafe path: $path"; bad=1; continue; }
+    if is_protected "$path"; then echo "protected name (see \"protected\" in PREFERENCES.md): $path"; bad=1; continue; fi
+    if [ "$kind" = DELETE ] && is_test_path "$path" && ! grep -qxF "Test delete allowed: $path" "$d/TICKET.md" 2>/dev/null; then
+      echo "the job deletes a test file: $path. A test that fails is never deleted to make the tests pass: fix the code, or keep the test and report the failure. Only the user can approve a test delete, in a new ticket with --allow-test-delete $path"; bad=1; continue; fi
+    if [ "$kind" = DELETE ] && [ "$pdel" = never ]; then echo "delete jobs are off (project_deletes: never in PREFERENCES.md): $path"; bad=1; continue; fi
+    case "$kind" in
+      MODIFY) is_hex64 "$base" && is_hex64 "$target" || { echo "bad hashes: $path"; bad=1; } ;;
+      NEW) [ "$base" = - ] && is_hex64 "$target" || { echo "bad hashes: $path"; bad=1; } ;;
+      DELETE) is_hex64 "$base" && [ "$target" = - ] || { echo "bad hashes: $path"; bad=1; } ;;
+      *) echo "bad kind: $kind"; bad=1; continue;;
+    esac
+    if [ "$kind" != DELETE ]; then
+      [ -f "$d/files/$path" ] || { echo "missing files/$path"; bad=1; continue; }
+      h256_set "$d/files/$path"; [ "$H" = "$target" ] || { echo "target hash differs: files/$path"; bad=1; CC_HASHBAD=1; }
+    fi
+  done < <(changes "$d")
+  [ "$count" -gt 0 ] || { echo "CHANGES.txt lists no changes"; return 1; }
+  return $bad
+}
+cmd_seal(){ # seal PID JOB CODE [--reason T] [--sealed-by W] [--worker-exit LINE]
+  [ $# -ge 3 ] || die "usage: ddctl seal PID JOB CODE [--reason T] [--sealed-by W] [--worker-exit LINE]"
+  local d pid="$1" job="$2" code="$3" reason="" by="" wexit="" n f last extra sok="" hits; shift 3
+  d="$(jobdir "$pid" "$job")" || exit 2; HOLDER=""
+  while [ $# -gt 0 ]; do [ $# -ge 2 ] || die "option $1 needs a value"
+    case "$1" in --reason) reason="$(flat "$2")";; --sealed-by) by="$(flat "$2")";; --worker-exit) wexit="$2";; --holder) valid_holder "$2"; HOLDER="$2";; --secrets-ok) sok="$(flat "$2")";; *) die "unknown option $1";; esac; shift 2; done
+  case "$code" in 0|1|2) ;; *) die "exit code must be 0, 1 or 2";; esac
+  case "$code$reason" in [12]) die "seal with code $code needs --reason \"WHY\" that is not empty. Nothing was written";; [12]*[![:space:]]*) ;; [12]*) die "seal with code $code needs --reason \"WHY\" that is not empty. Nothing was written";; esac
+  n="$(nonce_of "$d")" || die "the ticket for $job has no good nonce"
+  # A finished worker that cannot reach the computer gives its parent the exit line with the nonce of the ticket.
+  # That line, with --sealed-by, is the consent of the worker: the parent seals while the lease of the worker is valid.
+  case "$wexit" in "EXIT $code nonce=$n"*) [ -n "$by" ] || guard "$d/LEASE" "job $job";; *) guard "$d/LEASE" "job $job";; esac
+  if [ -f "$d/MANIFEST.txt" ]; then last="$(tail -n 1 "$d/MANIFEST.txt")"
+    case "$last" in
+      "EXIT $code nonce=$n"*) lease_release "$d/LEASE"
+                             echo "ALREADY_SEALED $job EXIT $code"; return 0;;
+      "EXIT "[012]" nonce=$n"*) die "job $job is already sealed with another exit code";;
+    esac; fi
+  has_symlinks "$d" && die "refusing to seal: the job folder holds a symlink"
+  if [ "$code" = 0 ]; then CC_HASHBAD=""; check_changes "$d" >&2 || { [ -z "$CC_HASHBAD" ] || auto_event TRANSFER_CAUGHT project="$pid" job="$job"; die "refusing EXIT 0: the job is incomplete (see above)"; }
+    hits="$(secret_scan "$d")"
+    if [ -n "$hits" ] && [ -z "$sok" ]; then echo "$hits" >&2
+      die "refusing EXIT 0: text in these job files looks like a key, token or password. Take it out and name where the desktop gets it. If it is not a secret, seal again with --secrets-ok \"<why>\""; fi
+  fi
+  if [ -n "$wexit" ]; then case "$wexit" in "EXIT $code nonce=$n"*) ;; *) die "worker exit line does not match this job's nonce and code";; esac; fi
+  extra=""; [ "$code" = 1 ] && [ -n "$reason" ] && extra=" reason=$reason"; [ "$code" = 2 ] && [ -n "$reason" ] && extra=" question=$reason"
+  crashpoint seal:before-manifest
+  { payload "$d" | while IFS= read -r f; do h256_set "$d/$f"; printf '%s  %s\n' "$H" "$f"; done
+    [ -n "$by" ] && echo "sealed-by: $by"
+    [ -n "$sok" ] && echo "secrets-ok: $sok"
+    echo "EXIT $code nonce=$n$extra"; } | atomic_write "$d/MANIFEST.txt" || die "write refused"
+  [ -z "$sok" ] || append_line "$(PD "$pid")/LOG.md" "$(stamp) SECRETS_OK job $job was sealed with text that looks like a secret. Reason given: $sok"
+  sig_end "$d/LEASE" "$pid"; lease_release "$d/LEASE"
+  echo "SEALED $job EXIT $code"; signals "$pid" "$d/LEASE" "job $job"
+}
+cmd_accept(){ # accept PID JOB -> 0 accept, 1 reject
+  local d n last line h f listed actual; d="$(jobdir "$1" "$2")" || exit 2
+  # A job with no seal yet, or one that is applied or replaced, is an answer. Each other reject is a step that ddctl refused: evidence
+  rej(){ echo "REJECT $2: $1"; case "$1" in "no MANIFEST.txt"|"last line is not"*|"already applied"|"superseded"*) ;; *) auto_once GUARD_REFUSED why=accept job="$2";; esac; return 1; }
+  n="$(nonce_of "$d")" || { rej "the ticket has no good nonce" "$2"; return 1; }
+  [ -f "$d/MANIFEST.txt" ] || { rej "no MANIFEST.txt" "$2"; return 1; }
+  last="$(tail -n 1 "$d/MANIFEST.txt")"
+  [ "$last" = "EXIT 0 nonce=$n" ] || { rej "last line is not EXIT 0 with this job's nonce" "$2"; return 1; }
+  has_symlinks "$d" && { rej "job folder holds a symlink" "$2"; return 1; }
+  while IFS= read -r line; do h="${line%%  *}"; f="${line#*  }"
+    hash_or_dash_set "$d/$f"; [ "$H" = "$h" ] || { auto_once TRANSFER_CAUGHT project="$1" job="$2"; rej "hash differs: $f" "$2"; return 1; }
+  done < <(grep -E '^[0-9a-f]{64}  ' "$d/MANIFEST.txt")
+  listed="$(grep -E '^[0-9a-f]{64}  ' "$d/MANIFEST.txt" | cut -c67- | sort)"; actual="$(payload "$d")"
+  [ "$listed" = "$actual" ] || { auto_once TRANSFER_CAUGHT project="$1" job="$2"; rej "files differ from the manifest: $(comm -3 <(echo "$listed") <(echo "$actual") | tr -d '\t' | tr '\n' ' ')" "$2"; return 1; }
+  if [ -f "$d/RESULT.md" ]; then case "$(tail -n 1 "$d/RESULT.md")" in "EXIT 0 "*) rej "already applied" "$2"; return 1;; esac; fi
+  superseded "$1" "$2" && { rej "superseded by a newer job" "$2"; return 1; }
+  if [ ! -f "$d/RESULT.md" ]; then for f in backup removed; do
+    if [ -e "$d/$f" ] || [ -L "$d/$f" ]; then rej "the job folder holds $f/ before any apply; only ddctl writes it" "$2"; return 1; fi; done; fi
+  line="$(check_changes "$d")" || { rej "CHANGES.txt is inconsistent: $(printf '%s' "$line" | head -n 1)" "$2"; return 1; }
+  echo "ACCEPT $2"
+}
+cmd_state(){ # state PID [JOB]
+  valid_pid "$1"; local pd j h; pd="$(PD "$1")"; [ -d "$pd/jobs" ] || die "unknown project $1"
+  if [ $# -ge 2 ]; then valid_job "$2"; job_state "$1" "$2"; return; fi
+  load_sups "$1"
+  for j in "$pd"/jobs/*/; do [ -d "$j" ] || continue; j="${j%/}"; j="${j##*/}"
+    h="$(lease_holder "$pd/jobs/$j/LEASE")" || h=""; job_state_set "$1" "$j"
+    printf '%-48s %-18s %s\n' "$j" "$STATE" "${h:+held by $h}"; done
+}
+# The records of one project hand work from one session to the next. They are not a memory of other
+# chats, so a session reads only the project of its request: "index PID". "index --names" lists only the
+# ids and the kinds of open work, with no task text, so that a session can ask the user which project.
+cmd_index(){ # index PID | index --names | index (all projects: for a digest that the user set up)
+  local pd out k
+  if [ -f "$ROOT/PREFERENCES.md" ] && [ ! -r "$ROOT/PREFERENCES.md" ]; then
+    echo "PREFS: PREFERENCES.md has no read right for this user, so ddctl uses the default of each setting. Give the file its read right back"
+  elif [ -f "$ROOT/PREFERENCES.md" ] && ! prefs_check "$ROOT/PREFERENCES.md" >/dev/null; then
+    echo "PREFS: $(prefs_check "$ROOT/PREFERENCES.md" | grep -c -v -E '^(DEFAULT|OK)') lines of PREFERENCES.md cannot be read. Run ddctl prefs --check"; fi
+  case "${1:-}" in
+    "") for pd in "$ROOT"/projects/*/; do [ -d "$pd" ] || continue; index_one "$pd"; done;;
+    --names) for pd in "$ROOT"/projects/*/; do [ -d "$pd" ] || continue; out="$(index_one "$pd")"; [ -n "$out" ] || continue
+        k="$(printf '%s\n' "$out" | awk '{print $1}' | awk '!seen[$0]++' | tr '\n' ' ' | sed 's/ $//')"; echo "PROJECT $(basename "$pd"): $k"; done;;
+    *) valid_pid "$1"; [ $# -eq 1 ] || die "usage: ddctl index PID | index --names"; pd="$ROOT/projects/$1/"; [ -d "$pd" ] || return 0; index_one "$pd";;
+  esac
+  return 0
+}
+index_one(){ # index_one PROJECT_HANDOFF_DIR/ : the index lines of one project
+  local pd="$1" pid j jn s line limit b days cnt at t lf h sd stale n ep msg; sd="$(num "$(pref stale_days 3)" 3)"; limit="$(bytes_of "$(pref size_warn 1GB)")"; days="$(purge_days)"; t="$(now)"
+  pid="$(basename "$pd")"; line=""; stale=""; pin "$pid"; load_sups "$pid"; local yl=""
+    for j in "$pd"jobs/*/; do [ -d "$j" ] || continue; jn="${j%/}"; jn="${jn##*/}"; job_state_set "$pid" "$jn"; s="$STATE"
+      case "$s" in APPLIED|REJECTED|SUPERSEDED) continue;; esac; line="$line $jn=$s"
+      case "$s" in YIELDED|WAITING) yl="$yl${s}_JOB $pid $jn: next: $(task_get "${j}YIELD" next)$(waits_line "${j}YIELD" "$pid")"$'\n';; esac
+      case "$s" in IN_PROGRESS|APPLYING|UNKNOWN) continue;; esac
+      # Lesson from the softaworks session-handoff skill: say how stale the work is before a session resumes it.
+      lease_last_set "${j}LEASE"; at="$LLAST"; [ "$at" -gt 0 ] || { field_set "${j}TICKET.md" "Issued-epoch: "; if is_num "$FIELD"; then at="$FIELD"; fi; }
+      if [ "$at" -gt 0 ] && [ $(( (t - at) / 86400 )) -ge "$sd" ]; then stale="$stale $jn=$(( (t - at) / 86400 ))d"; fi; done
+    local rs rj=""; lc_set "$(pref resume_prompt on)"; if [ "$LCV" = off ]; then rs=" | resume: TELL"; else rs=" | resume: ASK"; fi   # resume_prompt: how the session tells the user about stopped work
+    case "$line" in *=INTERRUPTED*|*=APPLY_INTERRUPTED*) rj="$rs";; esac
+    [ -n "$line" ] && echo "OPEN $pid:$line$rj"; [ -z "$yl" ] || printf '%s' "$yl"
+    if [ -f "$pd/TASK" ]; then task_load "$pd/TASK"; s="$(task_get "$pd/TASK" status)"; lf="$pd/TASK.LEASE"; [ -f "$lf" ] || lf="$pd/TASK"
+      case "$s" in
+        active) if h="$(lease_holder "$lf")"; then echo "TASK $pid: active, held by $h: $(task_get "$pd/TASK" task)"
+                else n="$(ruled "$pd/TASK" | wc -l | tr -d ' ')"; echo "INTERRUPTED_TASK $pid: $(task_get "$pd/TASK" task) | next: $(task_get "$pd/TASK" next)$( [ "$n" -gt 0 ] && echo " | ruled out: $n")$rs"; fi;;
+        paused) echo "PAUSED_TASK $pid: $(task_get "$pd/TASK" task)";;
+        handoff) echo "HANDOFF_TASK $pid: $(task_get "$pd/TASK" task) | next: $(task_get "$pd/TASK" next)";;
+        yielded) if [ -n "$(unmet "$pd/TASK" "$pid")" ]; then k=WAITING_TASK; else k=YIELDED_TASK; fi
+                 echo "$k $pid: $(task_get "$pd/TASK" task) | next: $(task_get "$pd/TASK" next)$(waits_line "$pd/TASK" "$pid")";;
+      esac
+      case "$s" in active|paused|handoff|yielded) at="$(lease_last "$pd/TASK.LEASE")"
+        if ! lease_holder "$lf" >/dev/null && [ "$at" -gt 0 ] && [ $(( (t - at) / 86400 )) -ge "$sd" ]; then stale="$stale task=$(( (t - at) / 86400 ))d"; fi;; esac
+      # A continuous run (references/long-runs.md): its time left and its scheduled task, or that its limit is reached
+      if run_read "$pid" && [ "$RK" = continuous ] && [ "$RST" != ended ]; then
+        if [ "$RST" = limit ] || [ "$t" -ge "$RU" ]; then echo "RUN_LIMIT $pid: the continuous run reached its limit of $RHR hours. Pause the task (ddctl task $pid pause) and delete its scheduled task (ddctl run $pid show)"
+        else echo "RUN $pid: continuous, $RHR hours ($RSRC), until $(fmt_epoch "$RU") ($(fmt_dur $((RU - t))) left), scheduled task: $(run_wd "$pd")"; fi; fi
+    fi
+    [ -n "$stale" ] && echo "STALE $pid:$stale"
+    # Purge check, only when the records pass size_warn. "Stop asking" (purge --stop-asking) silences it for some days.
+    size_get "$pd" "$t"; b="$B"; [ "$b" -gt "$limit" ] || return 0
+    [ "$(num "$(sed -n 's/^until: //p' "$pd/PURGE.SNOOZE" 2>/dev/null | tail -n 1)")" -gt "$t" ] && return 0
+    msg="$(human "$b") is over the $(human "$limit") limit"; ep="$(pref enable_auto_purge ask)"
+    if [ "$days" = off ]; then echo "SIZE $pid: $msg. auto_purge_days is not a number, so no purge runs"; return 0; fi
+    cnt=0
+    for j in "$pd"archive/*/*/; do [ -d "$j" ] || continue; case "$j" in *.purging/) cnt=$((cnt+1)); continue;; esac
+      at="$(archived_at "${j%/}")"; [ $((t - at)) -ge $((days * 86400)) ] && cnt=$((cnt+1)); done
+    for j in "$pd"snapshots/*/; do [ -d "$j" ] || continue; snap_due "${pd%/}" "${j%/}" "$days" "$t" && cnt=$((cnt+1)); done
+    if [ "$cnt" -eq 0 ]; then echo "SIZE $pid: $msg. Nothing is older than $days days, so a purge does not help"; return 0; fi
+    case "$ep" in
+      enable) echo "PURGE $pid: $msg. $cnt archived jobs or snapshots are older than $days days";;
+      ask) echo "PURGE_ASK $pid: $msg. $cnt archived jobs or snapshots are older than $days days";;
+      *) echo "SIZE $pid: $msg. enable_auto_purge is $ep, so no purge runs";;
+    esac
+  return 0
+}
+read_entries(){ ENTRIES="$(changes "$1")"; }
+# FUTURE, for a code version of this tool (lesson from the ourines worktree-task plugin): in a git
+# project, apply could build the change in a git worktree on a job branch, test it there, and merge.
+# Not done here: git needs deletes, which some computers block, and this script never writes in .git.
+cmd_apply(){ # apply PID JOB PROJECT_ROOT --holder H [--minutes M] [--resume]
+  [ $# -ge 3 ] || die "usage: ddctl apply PID JOB PROJECT_ROOT --holder H [--minutes M] [--resume]"
+  local pid="$1" job="$2" d rc holder="" mins=30 resume=0 st kind base target path cur drift="" i=0 tgt tdir nfiles mx; shift 2
+  d="$(jobdir "$pid" "$job")" || exit 2; rc="$(canon_dir "$1")" || die "project root not found: $1"; shift
+  while [ $# -gt 0 ]; do case "$1" in
+    --holder|--minutes) [ $# -ge 2 ] || die "option $1 needs a value"; if [ "$1" = --holder ]; then holder="$2"; else mins="$2"; fi; shift 2;;
+    --resume) resume=1; shift;; *) die "unknown option $1";; esac; done
+  [ -n "$holder" ] || die "apply needs --holder NAME. Use the same name for finish and rollback"
+  valid_holder "$holder"; valid_min "$mins"
+  # A session names itself desktop-, linked- or cloud-. Only a session with a shell on this computer can run
+  # this script, so a cloud- name here is a wrong role. The user can switch linked sessions off.
+  case "$holder" in
+    cloud-*) die "refusing: the holder $holder cannot apply. A cloud session with a shell on the computer uses the name linked-<label>";;
+    linked-*) lc_set "$(pref linked_apply ask)"
+      case "$LCV" in never) die "refusing: linked_apply is never in PREFERENCES.md, so a linked session only proposes";; ask|auto) ;;
+        *) echo "ddctl: note: linked_apply is \"$LCV\" in PREFERENCES.md, which is not ask, auto or never. ddctl takes it as ask: a linked session gets the user's yes before it applies" >&2;; esac;;
+  esac
+  cmd_identify "$pid" "$rc" >/dev/null || { cmd_identify "$pid" "$rc"; exit 3; }
+  st="$(job_state "$pid" "$job")"
+  case "$st" in
+    SUBMITTED) ;;
+    APPLY_INTERRUPTED) [ "$resume" = 1 ] && [ "$(classify "$d" "$rc")" = NONE_APPLIED ] || die "job is APPLY_INTERRUPTED: run ddctl recover first";;
+    *) die "job is $st, not SUBMITTED";;
+  esac
+  cmd_accept "$pid" "$job" >/dev/null || { drift="$(cmd_accept "$pid" "$job")"; printf '%s\n' "$drift"
+    case "$drift" in *"unsafe path: "*|*"protected name"*) auto_event GUARD_REFUSED project="$pid" job="$job" holder="$holder" why=path;; esac; exit 1; }
+  for cur in $(sed -n 's/^Depends on: //p' "$d/TICKET.md" | head -n 1 | tr -c 'a-z0-9\n-' ' '); do
+    if printf '%s' "$cur" | grep -Eq '^[0-9]{8}-[0-9]{4}-[a-z0-9][a-z0-9-]{0,60}$' && [ "$(job_state "$pid" "$cur")" != APPLIED ]; then
+      die "job $job depends on $cur, which is $(job_state "$pid" "$cur"), not APPLIED. Apply that job first"; fi; done
+  own_dirs_ok "$d" || die "refusing: backup/ or removed/ in the job folder holds a symlink"
+  case "$holder" in linked-*) mx="$(pref linked_apply_max_files 300)"; [ "$mx" = off ] || { mx="$(num "$mx" 300)"; nfiles="$(changes "$d" | wc -l | tr -d ' ')"
+    [ "$nfiles" -le "$mx" ] || die "refusing: job $job changes $nfiles files, more than linked_apply_max_files ($mx) in PREFERENCES.md. One command of a linked session stops after 180 seconds, and an apply that is cut there must be recovered. Nothing changed. Apply this job in a chat on the computer itself, or split it if its parts can go in one by one. Only the user raises the setting"; };; esac
+  write_ok "$d" "$rc"; space_ok "$d" "$rc"
+  cmd_claim "$pid" "$job" "$holder" "$mins" >/dev/null || exit 4
+  if [ "$resume" = 1 ]; then append_line "$d/RESULT.md" "Restarted: $(stamp)"
+    [ "$(result_root "$d")" = "$rc" ] || append_line "$d/RESULT.md" "Project root: $rc"
+  else printf '# Result for %s\nStarted: %s\nProject root: %s\n' "$job" "$(stamp)" "$rc" | excl_write "$d/RESULT.md" || die "another session started on job $job"; fi
+  crashpoint apply:after-writeahead
+  read_entries "$d"
+  while read -r kind base target path; do
+    proj_ok "$rc" "$path" || { finish_job "$d" 1 REJECTED "unsafe path in CHANGES.txt: $path"; auto_event GUARD_REFUSED project="$pid" job="$job" holder="$holder" why=path; echo "REJECTED unsafe path: $path"; exit 6; }
+    hash_or_dash_set "$rc/$path"; cur="$H"
+    case "$kind" in MODIFY|DELETE) [ "$cur" = "$base" ] || drift="$drift; $path (now $cur)";; NEW) [ "$cur" = - ] || drift="$drift; $path (already exists)";; esac
+  done <<< "$ENTRIES"
+  if [ -n "$drift" ]; then finish_job "$d" 1 NEEDS_REVISION "drift:${drift#;}"; auto_event GUARD_REFUSED project="$pid" job="$job" holder="$holder" why=drift; echo "DRIFT$drift"; exit 6; fi
+  cur="$(while read -r kind base target path; do [ "$kind" = MODIFY ] && is_test_path "$path" && printf '%s ' "$path"; done <<< "$ENTRIES")"
+  [ -z "$cur" ] || echo "ddctl: note: this job changes test files: ${cur% }. Check that no change skips, deletes, loosens or comments out a test, and that each changed test can still fail" >&2
+  mkd "$d/backup"
+  while read -r kind base target path; do
+    case "$kind" in MODIFY|DELETE) tgt="$d/backup/$path"; mkd "${tgt%/*}"; hash_or_dash_set "$tgt"
+      # A good backup from an apply that stopped stays. A backup of a read-only file is read-only too, so a second copy over it
+      # fails: before ddctl 1.16.0 that kept such a job from each later apply
+      [ "$H" != "$base" ] || continue
+      copy_file "$rc/$path" "$tgt" || die "backup failed: $path"
+      h256_set "$tgt"; [ "$H" = "$base" ] || die "$path changed during the apply. Nothing was applied: run ddctl release, then ddctl recover";; esac
+  done <<< "$ENTRIES"
+  : | atomic_write "$d/backup/.complete" || die "write refused"
+  crashpoint apply:after-backup
+  while read -r kind base target path; do
+    case "$kind" in MODIFY|NEW)
+      proj_ok "$rc" "$path" || { auto_event GUARD_REFUSED project="$pid" job="$job" holder="$holder" why=path; die "unsafe path: $path"; }
+      tgt="$rc/$path"; tdir="${tgt%/*}"
+      { [ -d "$tdir" ] || mkdir -p -- "$tdir"; } && proj_ok "$rc" "$path" || { auto_event GUARD_REFUSED project="$pid" job="$job" holder="$holder" why=path; die "unsafe parent: $path"; }
+      # the project file must still be the file that the backup holds: an edit after the backup would be lost
+      if [ "$kind" = MODIFY ] && ! cmp -s -- "$d/backup/$path" "$tgt"; then die "$path changed during the apply. Nothing more was applied: run ddctl release, then ddctl recover"; fi
+      append_line "$d/RESULT.md" "Writing: $path"; i=$((i+1)); [ "$i" -eq 1 ] && crashpoint apply:before-first-copy
+      cp -- "$d/files/$path" "$tgt" || die "copy failed: $path"
+      h256_set "$tgt"; [ "$H" = "$target" ] || die "hash after copy differs: $path"
+      [ "$i" -eq 1 ] && crashpoint apply:after-first-copy;;
+    esac
+  done <<< "$ENTRIES"
+  append_line "$d/RESULT.md" "Copies done."
+  crashpoint apply:after-copies
+  while read -r kind base target path; do
+    [ "$kind" = DELETE ] || continue
+    tgt="$d/removed/$path"; mkd "${tgt%/*}"; mv -- "$rc/$path" "$d/removed/$path" || die "move failed: $path. Deletes may be blocked in the project folder: request delete permission for it, then run ddctl recover"
+  done <<< "$ENTRIES"
+  crashpoint apply:after-deletes
+  append_line "$d/RESULT.md" "Applied: $(stamp). Tests pending."
+  echo "APPLIED_PENDING_TESTS $job"; HOLDER="$holder"; signals "$pid" "$d/LEASE" "job $job"
+}
+write_ok(){ # write_ok JOBDIR PROJECT_ROOT: stop before the first change when the project folder gives no write right for a file of the job.
+  # Without this stop, an apply into a folder that is read-only in one part changes the files of the other parts, then stops.
+  # A file to change is opened for append and closed, with no byte written: its text, size and time stay. On Windows a read-only
+  # file, and a file that another program holds open, pass the test [ -w ] and fail only at the open. The open is only for a
+  # regular file at a path that proj_ok accepts, so it makes no file and follows no link out of the project.
+  local kind base target path p bad=""
+  while read -r kind base target path; do [ -n "$path" ] || continue; p="$2/$path"
+    case "$kind" in
+      MODIFY) if [ -f "$p" ] && [ ! -L "$p" ] && proj_ok "$2" "$path"; then ( : >> "$p" ) 2>/dev/null || bad="$bad, $path"; fi;;
+      NEW) p="${p%/*}"; while [ ! -d "$p" ] && [ "$p" != "$2" ]; do p="${p%/*}"; done; [ -w "$p" ] || bad="$bad, $path";;
+      DELETE) [ -w "${p%/*}" ] || bad="$bad, $path";;
+    esac
+  done < <(changes "$1")
+  [ -z "$bad" ] || die "refusing: the project folder gives no write right for: ${bad#, }. Nothing changed, and the job keeps its state. Give the write right back: the file or its folder is read-only, or another program holds the file open. Then run the same apply again"
+}
+space_ok(){ # space_ok JOBDIR PROJECT_ROOT: stop before the first change when the files to copy and the backups, with 10% more,
+  # do not fit in the free space of the project folder (df -Pk). No df, or output that ddctl cannot read: go on as before.
+  local need=0 free kind base target path b
+  command -v df >/dev/null 2>&1 || return 0
+  free="$(df -Pk -- "$2" 2>/dev/null | awk 'NR==2{print $4}')"; is_num "$free" || return 0
+  while read -r kind base target path; do [ -n "$path" ] || continue
+    case "$kind" in MODIFY|NEW) b="$(wc -c < "$1/files/$path" 2>/dev/null)"; need=$((need + $(num "${b// /}")));; esac
+    case "$kind" in MODIFY|DELETE) b="$(wc -c < "$2/$path" 2>/dev/null)"; need=$((need + $(num "${b// /}")));; esac
+  done < <(changes "$1")
+  need=$(( need + need / 10 ))
+  [ "$need" -le $(( free * 1024 )) ] || die "not enough free space in $2: the apply needs about $(( need / 1024 + 1 )) KB (the files, their backups and 10% more), and $free KB are free. Nothing was changed"
+}
+classify(){ # classify JOBDIR ROOT -> ALL_APPLIED | NONE_APPLIED | PARTIAL | CONFLICT
+  local d="$1" rc="$2" kind base target path cur a=0 na=0 fo=0 tot=0 tp; tp="$(torn_path "$d")"
+  while read -r kind base target path; do tot=$((tot+1)); hash_or_dash_set "$rc/$path"; cur="$H"
+    case "$kind" in
+      MODIFY|NEW) if [ "$cur" = "$target" ]; then a=$((a+1)); elif [ "$cur" = "$base" ]; then na=$((na+1)); elif [ "$path" != "$tp" ]; then fo=$((fo+1)); fi;;
+      DELETE) if [ "$cur" = - ] && [ -f "$d/removed/$path" ]; then a=$((a+1)); elif [ "$cur" = "$base" ]; then na=$((na+1)); elif [ "$path" != "$tp" ]; then fo=$((fo+1)); fi;;
+    esac
+  done < <(changes "$d")
+  if [ "$fo" -gt 0 ]; then echo CONFLICT; elif [ "$a" -eq "$tot" ]; then echo ALL_APPLIED; elif [ "$na" -eq "$tot" ]; then echo NONE_APPLIED; else echo PARTIAL; fi
+}
+do_rollback(){ # do_rollback JOBDIR ROOT [--force]: undo only what this job wrote
+  local d="$1" rc="$2" force="${3:-}" kind base target path cur tp src tgt keep
+  own_dirs_ok "$d" || die "refusing: backup/ or removed/ in the job folder holds a symlink"
+  tp="$(torn_path "$d")"
+  while read -r kind base target path; do
+    proj_ok "$rc" "$path" || die "unsafe path: $path"; hash_or_dash_set "$rc/$path"; cur="$H"
+    [ "$cur" = "$base" ] && continue
+    if [ "$cur" != "$target" ] && [ "$path" != "$tp" ] && [ "$force" != --force ]; then
+      echo "ddctl: CONFLICT: $path changed after the apply. Nothing more was undone. Ask the user; rollback --force overwrites it" >&2; exit 5; fi
+    case "$kind" in
+      MODIFY|DELETE) src="$d/removed/$path"; [ -f "$src" ] && [ "$(h256 "$src")" = "$base" ] || src="$d/backup/$path"
+        [ -f "$src" ] && [ "$(h256 "$src")" = "$base" ] || die "no good backup for $path"
+        if [ "$force" = --force ] && [ "$cur" != "$target" ] && [ "$cur" != - ] && [ "$path" != "$tp" ]; then keep="$d/removed/$path.edit-by-user"   # the file changed after the apply: keep that text
+          [ ! -e "$keep" ] && [ ! -L "$keep" ] || die "cannot keep a copy of the changed $path: removed/$path.edit-by-user exists in the job folder. Move it away, then run the rollback again"
+          mkd "${keep%/*}"; copy_file "$rc/$path" "$keep" || die "copy failed: $path"
+          echo "ddctl: note: --force writes over $path, which changed after the apply. A copy of the changed file is in the job folder: removed/$path.edit-by-user" >&2; fi
+        tgt="$rc/$path"; [ -d "${tgt%/*}" ] || mkdir -p -- "${tgt%/*}"; append_line "$d/RESULT.md" "Writing: $path"; copy_file "$src" "$rc/$path" || die "copy failed: $path";;
+      NEW) tgt="$d/removed/$path"; mkd "${tgt%/*}"
+        mv -f -- "$rc/$path" "$d/removed/$path" || die "move failed: $path. Deletes may be blocked in the project folder: request delete permission for it, then run the rollback again";;
+    esac
+  done < <(changes "$d")
+  [ "$(classify "$d" "$rc")" = NONE_APPLIED ] || die "rollback did not restore every file"
+  echo "ROLLED_BACK"
+}
+cmd_recover(){ # recover PID JOB PROJECT_ROOT [--fix]
+  [ $# -ge 3 ] || die "usage: ddctl recover PID JOB PROJECT_ROOT [--fix]"
+  local d rc st v; d="$(jobdir "$1" "$2")" || exit 2; rc="$(canon_dir "$3")" || die "project root not found"
+  st="$(job_state "$1" "$2")"
+  [ "$st" = APPLY_INTERRUPTED ] || die "job is $st; recover is only for APPLY_INTERRUPTED"
+  v="$(classify "$d" "$rc")"; echo "$v"
+  if [ "${4:-}" = --fix ] && [ "$(result_root "$d")" != "$rc" ]; then append_line "$d/RESULT.md" "Project root: $rc"; fi
+  if [ "$v" = NONE_APPLIED ] && rolled_back "$d"; then
+    echo "ROLLED_BACK: a session rolled this apply back on purpose (see RESULT.md). Do not apply it again: run ddctl finish $1 $2 1 NEEDS_REVISION"; return 0; fi
+  if [ "${4:-}" = --fix ]; then
+    case "$v" in
+      PARTIAL) [ -f "$d/backup/.complete" ] || die "backup incomplete; cannot roll back"; do_rollback "$d" "$rc";
+               append_line "$d/RESULT.md" "Recovered: $(stamp). Partial apply rolled back."; echo "NOW NONE_APPLIED: run ddctl apply --resume";;
+      NONE_APPLIED) echo "NOTHING TO UNDO: run ddctl apply --resume";;
+      ALL_APPLIED) append_line "$d/RESULT.md" "Recovered: $(stamp). All changes were in place."; echo "RUN TESTS, then ddctl finish";;
+      CONFLICT) echo "STOP: files changed outside this job; ask the user"; auto_event GUARD_REFUSED project="$1" job="$2" why=conflict; exit 5;;
+    esac
+  fi
+  if [ "${4:-}" = --fix ]; then case "$v" in PARTIAL) v=partial;; NONE_APPLIED) v=none;; ALL_APPLIED) v=all;; esac   # evidence: an apply that stopped went on from its records
+    auto_event APPLY_RECOVERED project="$1" job="$2" verdict="$v"; result_due INTERRUPTION_RESUMED; fi
+}
+cmd_rollback(){ # rollback PID JOB PROJECT_ROOT [NOTE] [--force] [--holder H]
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; [ $# -ge 3 ] || die "usage: ddctl rollback PID JOB PROJECT_ROOT [NOTE] [--force] [--holder H]"
+  local d rc st; d="$(jobdir "$1" "$2")" || exit 2; rc="$(canon_dir "$3")" || die "project root not found"
+  st="$(job_state "$1" "$2")"
+  case "$st" in APPLYING|APPLY_INTERRUPTED) ;; *) die "job is $st: rollback is only for an apply that is not finished";; esac
+  guard "$d/LEASE" "job $2"
+  [ -f "$d/backup/.complete" ] || die "no complete backup for $2: the apply stopped before it changed a file"
+  do_rollback "$d" "$rc" "$FORCE"; append_line "$d/RESULT.md" "Rolled back: $(stamp). $(flat "${4:-}")"
+  auto_event ROLLBACK project="$1" job="$2" holder="$HOLDER"; result_due ROLLBACK; }
+finish_job(){ # finish_job JOBDIR CODE STATUS NOTE: the exit line is one append, so it is whole or absent
+  local d="$1" n; n="$(nonce_of "$d")" || die "the ticket has no good nonce"
+  if [ -n "${4:-}" ]; then append_line "$d/RESULT.md" "Note: $(flat "$4")"; fi
+  append_line "$d/RESULT.md" "EXIT $2 nonce=$n status=$3 finished=$(now)"
+  n="${d%/jobs/*}"; sig_end "$d/LEASE" "${n##*/}"; lease_release "$d/LEASE"
+}
+cmd_finish(){ # finish PID JOB CODE STATUS [NOTE] [--holder H] [--root DIR] [--as-is]
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}
+  [ $# -ge 4 ] || die "usage: ddctl finish PID JOB 0 APPLIED|1 NEEDS_REVISION|1 REJECTED [NOTE] [--holder H] [--root DIR] [--as-is]"
+  local d root rc v; d="$(jobdir "$1" "$2")" || exit 2
+  local st4="$4"; [ "$st4" = NEEDS-REVISION ] && st4=NEEDS_REVISION
+  case "$3 $st4" in "0 APPLIED"|"1 NEEDS_REVISION"|"1 REJECTED") ;; *) die "use 0 APPLIED, 1 NEEDS_REVISION or 1 REJECTED";; esac
+  if [ ! -f "$d/RESULT.md" ]; then     # a reviewer turns a sealed job down before any apply
+    [ "$3" = 1 ] && [ "$(job_state "$1" "$2")" = SUBMITTED ] || die "no RESULT.md: apply first. Only a SUBMITTED job can be finished with 1 before an apply"
+    guard "$d/LEASE" "job $2"
+    printf '# Result for %s\nReviewed: %s. Not applied.\n' "$2" "$(stamp)" | excl_write "$d/RESULT.md" || die "another session started on job $2"
+    finish_job "$d" 1 "$st4" "${5:-}"; echo "FINISHED $2 EXIT 1 $st4 (not applied)"; signals "$1" "$d/LEASE" "job $2"; return 0
+  fi
+  case "$(tail -n 1 "$d/RESULT.md")" in "EXIT "*) die "job $2 is already finished";; esac
+  guard "$d/LEASE" "job $2"
+  root="${OROOT:-$(result_root "$d")}"
+  if [ -n "$root" ]; then
+    rc="$(canon_dir "$root")" || die "the project folder is not at $root in this session: add --root PROJECT_DIR"
+    v="$(classify "$d" "$rc")"     # the job's own file hashes prove that this is the right folder
+    if [ "$3" = 0 ] && [ "$v" != ALL_APPLIED ]; then die "refusing APPLIED: the files do not match the job's targets ($v)"; fi
+    if [ "$3" = 1 ] && [ "$v" != NONE_APPLIED ] && [ -z "$ASIS" ]; then
+      die "refusing: changes from this job are still in the project ($v). Run ddctl rollback first, or add --as-is to leave the files as they are"; fi
+  fi
+  finish_job "$d" "$3" "$st4" "${5:-}"; echo "FINISHED $2 EXIT $3 $st4"
+  if [ "$3" = 0 ] && [ -n "$HOLDER" ]; then local fa fb fc fd fe ie n=0   # evidence: a job that one session made and another session applied
+    { read -r fa fb fc fd fe < "$d/LEASE"; } 2>/dev/null
+    case "$fa:$fd" in C:"$HOLDER"|F:"$HOLDER"|C:|F:) ;; C:*|F:*) ie="$(sed -n 's/^Issued-epoch: //p' "$d/TICKET.md" | head -n 1)"; mins_since "$ie"
+      while read -r fa fb; do n=$((n+1)); done < <(changes "$d")
+      auto_event HANDOFF_APPLIED project="$1" job="$2" holder="$HOLDER" from="$fd" age_min="$MS" files="$n";; esac; fi
+  if [ "$3" = 0 ] && [ -n "${rc:-}" ]; then add_marks "$(PD "$1")/PROJECT.md" "$rc"; fi   # the job can change the marker files
+  signals "$1" "$d/LEASE" "job $2"; return 0
+}
+cmd_snapshot(){ # snapshot PID PROJECT_ROOT REL... -> prints snapshot name
+  [ $# -ge 3 ] || die "usage: ddctl snapshot PID PROJECT_ROOT REL..."
+  valid_pid "$1"; local pid="$1" rc sd name rel; rc="$(canon_dir "$2")" || die "project root not found"; shift 2
+  [ -d "$(PD "$pid")/snapshots" ] || die "unknown project $pid"
+  name="$(now)-$$"; sd="$(PD "$pid")/snapshots/$name"; [ ! -e "$sd" ] || die "snapshot $name exists: run the command again"
+  for rel in "$@"; do proj_ok "$rc" "$rel" || die "unsafe path: $rel"; done
+  mkd "$sd/files"; local list=""
+  for rel in "$@"; do
+    if [ -f "$rc/$rel" ]; then mkd "$(dirname "$sd/files/$rel")"; copy_file "$rc/$rel" "$sd/files/$rel" || die "copy failed: $rel"; list="$list$(h256 "$rc/$rel")  $rel"$'\n'
+    else list="$list-  $rel"$'\n'; fi
+  done
+  printf '%s' "$list" | atomic_write "$sd/SNAPSHOT.txt" || die "write refused"
+  echo "$rc" | atomic_write "$sd/ROOT" || die "write refused"
+  # A later session finds the snapshot with: task PID show. Record it only in a task that a session holds now,
+  # and only as the task's first snapshot: an interrupted or resumed task keeps the restore point it had.
+  local tf tl old; tf="$(PD "$pid")/TASK"; tl="$(PD "$pid")/TASK.LEASE"; [ -f "$tl" ] || tl="$tf"
+  if [ "$(task_get "$tf" status)" = active ] && lease_holder "$tl" >/dev/null; then old="$(task_get "$tf" snapshot)"
+    case "$old" in ''|none) task_put "$tf" "snapshot: $name";;
+      *) echo "ddctl: note: the task keeps its first snapshot $old. If the work fails, restore $name first, then $old" >&2;; esac
+  fi
+  echo "SNAPSHOT $name"
+}
+cmd_restore(){ # restore PID SNAPSHOT PROJECT_ROOT
+  [ $# -eq 3 ] || die "usage: ddctl restore PID SNAPSHOT PROJECT_ROOT"
+  valid_pid "$1"; printf '%s' "$2" | grep -Eq '^[0-9]+-[0-9]+$' || die "bad snapshot name"
+  local sd rc line h rel nf=0; sd="$(PD "$1")/snapshots/$2"; [ -f "$sd/SNAPSHOT.txt" ] || die "no snapshot $2"; rc="$(canon_dir "$3")" || die "project root not found"
+  if [ "$(cat "$sd/ROOT" 2>/dev/null)" != "$rc" ]; then cmd_identify "$1" "$rc" >/dev/null || { cmd_identify "$1" "$rc"; exit 3; }; fi   # same path as the snapshot: no doubt
+  while IFS= read -r line; do h="${line%%  *}"; rel="${line#*  }"; proj_ok "$rc" "$rel" || die "unsafe path: $rel"; nf=$((nf+1))
+    if [ "$h" = - ]; then if [ -e "$rc/$rel" ]; then mkd "$(dirname "$sd/removed/$rel")"
+        mv -- "$rc/$rel" "$sd/removed/$rel" || die "move failed: $rel. Deletes may be blocked in the project folder: request delete permission for it, then run the restore again"
+        [ ! -e "$rc/$rel" ] || die "restore check failed: $rel still exists"; fi
+    else mkdir -p -- "$(dirname "$rc/$rel")"; copy_file "$sd/files/$rel" "$rc/$rel"; [ "$(h256 "$rc/$rel")" = "$h" ] || die "restore check failed: $rel"; fi
+  done < "$sd/SNAPSHOT.txt"
+  echo "RESTORED $2"; auto_event RESTORED project="$1" files="$nf"; result_due ROLLBACK
+}
+cmd_archive(){ # archive PID [--days N]
+  valid_pid "$1"; local pid="$1" pd days t j job s fin m sup; pd="$(PD "$1")"; [ -d "$pd/jobs" ] || die "unknown project $1"
+  load_sups "$pid"; days="$(num "$(pref archive_after_days 14)" 14)"; if [ "${2:-}" = --days ]; then is_num "${3:-}" || die "--days needs a number"; days="$3"; fi; t="$(now)"
+  for j in "$pd"/jobs/*/; do [ -d "$j" ] || continue; job="${j%/}"; job="${job##*/}"; job_state_set "$pid" "$job"; s="$STATE"; fin=""
+    case "$s" in
+      APPLIED|REJECTED) fin="$(tail -n 1 "$j/RESULT.md" | sed -n 's/.* finished=\([0-9]*\).*/\1/p')";;
+      SUPERSEDED) sup="$(grep -l -x "Supersedes: $job" "$pd"/jobs/*/TICKET.md "$pd"/archive/*/*/TICKET.md 2>/dev/null | head -n1)"; fin="$(sed -n 's/^Issued-epoch: //p' "$sup" | head -n1)";;
+      *) continue;;
+    esac
+    fin="$(num "$fin")"; [ "$fin" -gt 0 ] && [ $((t - fin)) -ge $((days * 86400)) ] || continue
+    m="$(month_of "$t")"; mkd "$pd/archive/$m"
+    if archived_dir "$pid" "$job" >/dev/null; then echo "SKIPPED $job: an archived job has this name"; continue; fi
+    echo "$t" | atomic_write "$pd/jobs/$job/ARCHIVED_AT" || die "write refused"     # the stamp goes first, so a stop cannot lose it
+    mv -- "$pd/jobs/$job" "$pd/archive/$m/$job" 2>/dev/null || { echo "FAILED $job: the move was refused"; continue; }
+    echo "ARCHIVED $job $s"
+  done
+  return 0
+}
+cmd_usage(){
+  local limit pd b a; limit="$(bytes_of "$(pref size_warn 1GB)")"; [ "${1:-}" = --warn ] && limit="$(bytes_of "$2")"
+  for pd in "$ROOT"/projects/*/; do [ -d "$pd" ] || continue; b="${pd%/}"; pin "${b##*/}"; b="$(dir_bytes "$pd")"; a="$(dir_bytes "$pd/archive")"; size_put "$pd" "$b" "$(now)"
+    printf '%s total=%s archive=%s%s\n' "$(basename "$pd")" "$(human "$b")" "$(human "$a")" "$( [ "$b" -gt "$limit" ] && echo " OVER_LIMIT=$(human "$limit")")"; done
+}
+purge_dir(){ # purge_dir ARCHIVE_CANON DIR -> deletes DIR only if it is a job folder inside the archive
+  local a="$1" dir="$2" c; [ -L "$dir" ] && { echo "SKIP symlink $dir"; return 1; }
+  c="$(canon_dir "$dir")" || return 1
+  case "$c" in "$a"/*/*) ;; *) echo "SKIP outside archive: $dir"; return 1;; esac
+  case "$c" in "$a"/*/*/*) echo "SKIP too deep: $dir"; return 1;; esac
+  case "$c" in *.purging) ;; *) if [ ! -e "$c.purging" ] && mv -- "$c" "$c.purging" 2>/dev/null; then c="$c.purging"; fi;; esac   # marked first, so a stop cannot leave half a job that looks whole
+  rm -rf -- "$c" 2>/dev/null || { echo "FAILED $(basename "$c"): delete blocked. Request delete permission for Durable-Dispatch, then purge again"; return 1; }
+}
+snap_due(){ # snap_due PROJECT_HANDOFF_DIR SNAPSHOT_DIR DAYS NOW: 0 when purge can delete this snapshot
+  local name at; name="$(basename "$2")"
+  case "$name" in *.purging) return 0;; esac
+  case "$(task_get "$1/TASK" status)" in active|paused|handoff) [ "$(task_get "$1/TASK" snapshot)" != "$name" ] || return 1;; esac   # unfinished work keeps its snapshot
+  at="$(num "${name%%-*}")"; [ "$at" -gt 0 ] && [ $(( $4 - at )) -ge $(( $3 * 86400 )) ]
+}
+cmd_purge(){ # purge PID --older-than DAYS | --all | --auto [--dry-run] | --stop-asking DAYS
+  valid_pid "$1"; local pid="$1" a days="" all=0 dry=0 t m j at b freed=0 n=0 limit; shift
+  if [ "${1:-}" = --stop-asking ]; then is_num "${2:-}" && [ "${#2}" -le 4 ] || die "usage: ddctl purge PID --stop-asking DAYS"
+    [ -d "$(PD "$pid")" ] || die "unknown project $pid"
+    printf 'until: %s\nset: %s\n' $(( $(now) + $2 * 86400 )) "$(stamp)" | atomic_write "$(PD "$pid")/PURGE.SNOOZE" || die "write refused"
+    echo "STOP_ASKING $pid until $(fmt_epoch $(( $(now) + $2 * 86400 )))"; return 0; fi
+  while [ $# -gt 0 ]; do case "$1" in --older-than) days="${2:-}"; shift; [ $# -gt 0 ] && shift;; --all) all=1; shift;;
+    --auto) days="$(purge_days)"; case "$(pref enable_auto_purge ask)" in enable|ask) ;; *) days=off;; esac; shift;;
+    --dry-run) dry=1; shift;; *) die "unknown option $1";; esac; done
+  [ "$days" = off ] && { echo "AUTO_PURGE_OFF"; return 0; }
+  [ "$all" = 1 ] || { is_num "$days" && [ "${#days}" -le 5 ]; } || die "give --older-than DAYS, --all or --auto"
+  a="$(canon_dir "$(PD "$pid")/archive")" || die "no archive for $pid"; t="$(now)"
+  for m in "$a"/*/; do m="${m%/}"; [ -d "$m" ] || continue; [ -L "$m" ] && { echo "SKIP symlink $m"; continue; }
+    for j in "$m"/*/; do j="${j%/}"; [ -d "$j" ] || continue
+      case "$j" in *.purging) ;; *) if [ "$all" = 0 ]; then at="$(archived_at "$j")"; [ $((t - at)) -ge $((days * 86400)) ] || continue; fi;; esac
+      b="$(dir_bytes "$j")"
+      if [ "$dry" = 1 ]; then echo "WOULD_PURGE $(basename "$j") $(human "$b")"; n=$((n+1))
+      elif purge_dir "$a" "$j"; then echo "PURGED $(basename "$j" .purging) $(human "$b")"; freed=$((freed + b)); n=$((n+1)); fi
+    done
+    [ "$dry" = 1 ] || rmdir -- "$m" 2>/dev/null
+  done
+  a="$(canon_dir "$(PD "$pid")/snapshots")" || a=""
+  [ -z "$a" ] || for j in "$a"/*/; do j="${j%/}"; [ -d "$j" ] && [ ! -L "$j" ] || continue
+    snap_due "$(PD "$pid")" "$j" "$( [ "$all" = 1 ] && echo 0 || echo "$days")" "$t" || continue
+    b="$(dir_bytes "$j")"; m="$(canon_dir "$j")" || continue; case "$m" in "$a"/*/*) continue;; "$a"/*) ;; *) continue;; esac
+    if [ "$dry" = 1 ]; then echo "WOULD_PURGE snapshot $(basename "$j") $(human "$b")"; n=$((n+1)); continue; fi
+    case "$m" in *.purging) ;; *) if [ ! -e "$m.purging" ] && mv -- "$m" "$m.purging" 2>/dev/null; then m="$m.purging"; fi;; esac
+    if rm -rf -- "$m" 2>/dev/null; then echo "PURGED snapshot $(basename "$j" .purging) $(human "$b")"; freed=$((freed + b)); n=$((n+1))
+    else echo "FAILED snapshot $(basename "$j"): delete blocked. Request delete permission for Durable-Dispatch, then purge again"; fi
+  done
+  echo "TOTAL $n jobs and snapshots, $(human "$freed") freed"
+  if [ "$dry" = 0 ]; then limit="$(bytes_of "$(pref size_warn 1GB)")"; b="$(dir_bytes "$(PD "$pid")")"; size_put "$(PD "$pid")" "$b" "$(now)"
+    if [ "$b" -gt "$limit" ]; then
+      if [ "$all" = 1 ]; then echo "STILL_OVER $pid: $(human "$b") is over the $(human "$limit") limit. The rest is open work, jobs not yet archived, or the snapshot of open work"
+      else echo "STILL_OVER $pid: $(human "$b") is over the $(human "$limit") limit. The rest is newer than $days days"; fi; fi
+  fi
+}
+# ---------- 1.12.0: test sessions, worker tokens, setting classes, automatic records ----------
+# AUTO.log in real-world-results holds one line for each event that ddctl sees by itself: codes, ids, counts and times.
+# It never holds free text: a value with a space, a character outside A-Z a-z 0-9 . _ : - or more than 64 characters is dropped.
+auto_event(){ # auto_event EVENT [KEY=VALUE]...: it never makes a command fail, and real_world_results: off stops it
+  ( auto_line "$@" ) 2>/dev/null; return 0; }
+auto_line(){
+  local ev="${1:-}" l kv k v d f; [ $# -gt 0 ] && shift
+  case "$ev" in ''|*[!A-Z_]*) return 0;; esac; [ "${#ev}" -le 32 ] || return 0
+  [ -f "${ROOT:-}/.ddctl-root" ] || return 0; [ -n "${ROOT:-}" ] && [ "$(pref real_world_results off)" != off ] || return 0
+  l="$(stamp) $ev ddctl=$DDCTL_VERSION"
+  for kv in "$@"; do case "$kv" in *=*) ;; *) continue;; esac; k="${kv%%=*}"; v="${kv#*=}"
+    case "$k" in ''|*[!a-z_]*) continue;; esac
+    case "$v" in ''|*[!A-Za-z0-9._:-]*) continue;; esac
+    [ "${#v}" -le 64 ] || continue; l="$l $k=$v"; done
+  d="$ROOT/real-world-results"; f="$d/AUTO.log"
+  [ ! -L "$d" ] || return 0; [ -d "$d" ] || mkd "$d"
+  [ ! -L "$f" ] && in_root "$f" || return 0
+  printf '%s\n' "$l" >> "$f"
+}
+calls_bump(){ # calls_bump PID: one more call in the counter file CALLS of the project ("count since"). Builtins only. It never fails
+  local f c=0 s=0
+  case "$1" in ''|[!a-z0-9]*|*[!a-z0-9._-]*) return 0;; esac; [ "${#1}" -le 64 ] || return 0
+  f="$ROOT/projects/$1"; [ -d "$f" ] && [ ! -L "$f" ] && [ ! -L "$ROOT/projects" ] || return 0
+  f="$f/CALLS"; [ ! -L "$f" ] || return 0
+  if [ -f "$f" ]; then { read -r c s < "$f"; } 2>/dev/null; is_num "$c" || c=0; is_num "$s" || s=0; else s="$(now)"; fi
+  { printf '%s %s\n' $((c + 1)) "$s" > "$f"; } 2>/dev/null; return 0; }
+AUTO_ONCE=""
+auto_once(){ case " $AUTO_ONCE " in *" $1 "*) return 0;; esac; AUTO_ONCE="$AUTO_ONCE $1"; auto_event "$@"; }   # one line per command for this event
+calls_done(){ # calls_done PID: at the end of a task, one TASK_DONE line with the number of counted calls and the seconds since the count started
+  local f="$ROOT/projects/$1/CALLS" c=0 s=0 t; [ ! -L "$f" ] || return 0
+  if [ -f "$f" ]; then { read -r c s < "$f"; } 2>/dev/null; is_num "$c" || c=0; is_num "$s" || s=0; fi
+  t="$(now)"; if [ "$s" -gt 0 ] && [ "$t" -ge "$s" ]; then s=$((t - s)); else s=0; fi
+  auto_event TASK_DONE project="$1" calls="$c" secs="$s"; calls_reset "$1"; }
+calls_reset(){ # calls_reset PID: the counter starts again at 0 now
+  local f="$ROOT/projects/$1/CALLS"; [ ! -L "$f" ] && [ ! -L "$ROOT/projects/$1" ] || return 0
+  { printf '0 %s\n' "$(now)" > "$f"; } 2>/dev/null; return 0; }
+holder_sum(){ # holder_sum NAME HOLDER COL -> SUM: over the file NAME of each project, the sum of column COL of the holder's lines (COL 0: the count). Returns 1 when no project has the file
+  local f any=""; SUM=0
+  for f in "$ROOT"/projects/*/"$1"; do if [ -f "$f" ] && [ ! -L "$f" ]; then any=1; fi; done
+  [ -n "$any" ] || return 1
+  SUM="$(for f in "$ROOT"/projects/*/"$1"; do if [ -f "$f" ] && [ ! -L "$f" ]; then cat -- "$f"; fi; done | awk -v h="$2" -v c="$3" '$2 == h { if (c == 0) s++; else if ($c ~ /^[0-9]+$/) s += $c } END { printf "%d", s }')"
+  is_num "$SUM" || SUM=0; }
+tokens_state(){ # tokens_state HOLDER [quick] -> TOK_USED TOK_LIMIT TOK_STATE (ok, ask or stop). One chat session is one holder name
+  TOK_STATE=ok; TOK_USED=0; TOK_LIMIT=-   # quick: with no records at all, the state is ok, and no setting is read
+  if ! holder_sum TOKENS.log "$1" 3 && [ -n "${2:-}" ]; then return 0; fi
+  TOK_USED="$SUM"; TOK_LIMIT="$(pref worker_token_limit 500000)"
+  [ "$TOK_LIMIT" != none ] || return 0
+  if ! is_num "$TOK_LIMIT" || [ "$TOK_LIMIT" -lt 1000 ]; then TOK_LIMIT=500000; fi
+  [ "$TOK_USED" -ge "$TOK_LIMIT" ] || return 0
+  case "$(pref exceed_worker_token_limit ask)" in stop) TOK_STATE=stop;; *) TOK_STATE=ask;; esac; }
+cmd_tokens(){ # tokens PID add N [JOB] --holder H | tokens PID show --holder H
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local pd before
+  valid_pid "${1:-}"; pd="$(PD "$1")"; [ -d "$pd" ] || die "unknown project $1"
+  [ -n "$HOLDER" ] || die "tokens needs --holder: the name of this chat session"
+  case "${2:-}" in
+    add) is_num "${3:-}" && [ "${#3}" -le 9 ] || die "tokens add needs the number of tokens: a whole number with up to 9 digits"
+      [ $# -le 4 ] || die "usage: ddctl tokens PID add N [JOB] --holder H"; [ -z "${4:-}" ] || valid_job "$4"
+      tokens_state "$HOLDER"; before="$TOK_STATE"
+      append_line "$pd/TOKENS.log" "$(stamp) $HOLDER $3 ${4:--}"
+      tokens_state "$HOLDER"; echo "TOKENS added=$3 used=$TOK_USED limit=$TOK_LIMIT state=$TOK_STATE"
+      if [ "$TOK_STATE" != "$before" ] && [ "$TOK_STATE" != ok ]; then auto_event TOKEN_LIMIT project="$1" holder="$HOLDER" n="$TOK_USED" state="$TOK_STATE"; fi;;
+    show) [ $# -eq 2 ] || die "usage: ddctl tokens PID show --holder H"; tokens_state "$HOLDER"; echo "tokens used=$TOK_USED limit=$TOK_LIMIT state=$TOK_STATE";;
+    *) die "usage: ddctl tokens PID add N [JOB] --holder H | tokens PID show --holder H";;
+  esac
+}
+cmd_test_session(){ # test-session PID "LABEL" --holder H | test-session PID --count --holder H
+  local pd mx
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}
+  valid_pid "${1:-}"; pd="$(PD "$1")"; [ -d "$pd" ] || die "unknown project $1"
+  [ -n "$HOLDER" ] || die "test-session needs --holder: the name of this chat session"
+  holder_sum TEST-SESSIONS.log "$HOLDER" 0 || true
+  if [ "${2:-}" = --count ]; then [ $# -eq 2 ] || die "usage: ddctl test-session PID --count --holder H"; echo "$SUM"; return 0; fi
+  [ $# -eq 2 ] && [ -n "$2" ] || die "usage: ddctl test-session PID \"LABEL\" --holder H | test-session PID --count --holder H"
+  mx="$(num "$(pref test_sessions_max 0)" 0)"
+  [ "$mx" -gt 0 ] || die "refusing: test_sessions_max is 0 in PREFERENCES.md, so no chat starts a test session. Nothing was recorded"
+  [ "$SUM" -lt "$mx" ] || die "refusing: chat session $HOLDER has started $SUM test sessions, and test_sessions_max is $mx. Nothing was recorded"
+  append_line "$pd/TEST-SESSIONS.log" "$(stamp) $HOLDER $(flat "$2")"
+  echo "TEST_SESSION recorded for $HOLDER: $((SUM + 1)) of $mx"
+}
+prefs_classes(){ awk -v mode=classes "$PREFS_AWK" <(pref_table) /dev/null; }   # KEY CLASS for each setting; exit 1 when one has no class
+cmd_route(){ # route: the cutoffs of the entry skill in one line, so that a chat reads them with one call. It needs no project
+  local r a b la; lc_set "$(pref route conditions)"; r="$LCV"; case "$r" in conditions|always) ;; *) r=conditions;; esac
+  a="$(pref route_min_tool_calls 10)"; is_num "$a" && [ "$a" -ge 1 ] && [ "$a" -le 1000 ] || a=10
+  b="$(pref route_min_files 5)"; is_num "$b" && [ "$b" -ge 1 ] && [ "$b" -le 1000 ] || b=5
+  lc_set "$(pref linked_apply ask)"; la="$LCV"; case "$la" in ask|auto|never) ;; *) la=ask;; esac
+  echo "route=$r min_tool_calls=$a min_files=$b linked_apply=$la"; }
+cmd_workers(){ # workers [MODE] [--holder H]: how many parallel workers a task may start. With --holder, also the token state of that chat session
+  split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local tk=""
+  if [ -n "$HOLDER" ]; then tokens_state "$HOLDER"; tk=" tokens used=$TOK_USED limit=$TOK_LIMIT state=$TOK_STATE"; fi
+  local m="${1:-$(pref mode eco)}" mw mx ex
+  case "$m" in eco) mw=0;; normal) mw=4;; fast) mw=8;;
+    auto) die "auto picks eco, normal or fast for each task. Run: ddctl workers eco|normal|fast";; *) die "mode must be eco, normal, fast or auto";; esac
+  mx="$(num "$(pref max_workers 4)" 4)"
+  local ty ic; ic="$(cap_of agent_max_idle_timeout 1800)"
+  ty=" type=cognitive_mode: use only the workers that pay off, up to this number, wait limit $ic seconds (agent_max_idle_timeout)"
+  ty="$ty. scope=one chat session: the workers of other chat sessions do not count"
+  if [ "$mw" -le "$mx" ]; then echo "workers=$mw mode=$m$ty$tk"; return 0; fi
+  echo "workers=$mx mode=$m: max_workers $mx wins over the mode's $mw.$ty$tk"
+}
+cmd_model(){ # model mechanical|standard|complex|security|hardest
+  local plan fable mode fp oe eo=medium eh=high; plan="$(pref plan unknown)"; fable="$(pref fable ask)"; mode="$(pref mode eco)"
+  oe="$(pref opus_effort auto)"; case "$oe" in medium|high|xhigh|max) eo="$oe"; eh="$oe";; esac   # auto, or a value that ddctl cannot read: medium and high
+  case "$plan" in max|max5|max20|ultra|team-premium|enterprise-premium) fp=included;; pro|team-standard|enterprise-standard) fp=credits;; *) fp=unknown;; esac
+  case "${1:-}" in
+    mechanical) echo "model=haiku effort=low";;
+    standard) echo "model=sonnet effort=medium";;
+    complex) if [ "$mode" = eco ]; then echo "model=sonnet effort=high note=eco mode: Opus only after Sonnet fails"; else echo "model=opus effort=$eo"; fi;;
+    security) echo "model=opus effort=$eh note=Fable has extra safeguards for security and biology work";;
+    hardest)
+      if [ "$fable" = never ] || [ "$mode" = eco ]; then echo "model=opus effort=$eh note=Fable is off in preferences or eco mode"
+      elif [ "$fp" = included ] && [ "$fable" = auto ]; then echo "model=fable note=uses the weekly limit faster than other models; Fable use is capped at half the weekly limit"
+      elif [ "$fp" = included ]; then echo "model=opus effort=$eh ask=fable note=ask before Fable: it uses the weekly limit faster"
+      elif [ "$fp" = credits ]; then echo "model=opus effort=$eh note=this plan does not include Fable: do not use it, and do not ask about it"
+      else echo "model=opus effort=$eh note=plan unknown: do not ask about Fable. The user can set plan in PREFERENCES.md"; fi;;
+    *) die "usage: ddctl model mechanical|standard|complex|security|hardest";;
+  esac
+}
+prefs_notes(){ # settings that ddctl can read but that work against each other. Notes only: they do not fail the check.
+  local idle run
+  idle="$(secs_of "$(pref agent_max_idle_timeout 1800)" 1800)"; run="$(secs_of "$(pref agent_max_running_timeout 3600)" 3600)"
+  [ "$idle" -le "$run" ] || echo "NOTE agent_max_idle_timeout ($idle s) is longer than agent_max_running_timeout ($run s): the running limit stops an agent first, so the idle limit has no effect"
+  if [ "$(pref real_world_results off)" = off ] && [ "$(pref results_reading measure)" != never ]; then
+    echo "NOTE real_world_results is off, so no new entry is recorded. results_reading still lets chats read the old entries"; fi
+  return 0
+}
+# prefs_lock: one prefs set at a time. The lock is the append-only file .prefs.lock: "WANT ID TIME" asks, "DONE ID"
+# frees. The first WANT with no DONE that is less than 60 seconds old holds the lock. Nothing is deleted or renamed,
+# so it works where the computer blocks deletes. It waits up to 3 seconds.
+prefs_lock(){
+  local f="$ROOT/.prefs.lock" i=0 hd; PLID="$$-${RANDOM:-0}"; in_root "$f" || die "refusing write outside handoff root: $f"
+  printf 'WANT %s %s\n' "$PLID" "$(now)" >> "$f" || die "the lock for prefs set was not written: $f. Nothing changed"
+  trap prefs_unlock EXIT
+  while :; do
+    hd="$(awk -v t="$(now)" '$1=="DONE"{d[$2]=1} $1=="WANT"{n++; w[n]=$2; a[n]=$3} END{for(i=1;i<=n;i++) if(!(w[i] in d) && t-a[i]<60){print w[i]; exit}}' "$f")"
+    [ "$hd" != "$PLID" ] || return 0
+    i=$((i+1)); [ "$i" -le 30 ] || die "another prefs set holds the lock ($f) for more than 3 seconds. Nothing changed: run the command again"
+    sleep 0.1 2>/dev/null || sleep 1; done
+}
+prefs_unlock(){ printf 'DONE %s\n' "$PLID" >> "$ROOT/.prefs.lock"; }
+prefs_set(){ # prefs_set KEY VALUE...: check the value, change the line, keep your comment on it, and log the change
+  local f="$ROOT/PREFERENCES.md" k="$1" v old msg new; shift; v="$(flat "$*")"; v="$(printf '%s' "$v" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -f "$f" ] || die "there is no PREFERENCES.md: run ddctl init-root first"
+  [ -r "$f" ] || die "PREFERENCES.md has no read right for this user, so ddctl cannot change a line and keep the others. Nothing changed. Give the file its read right back"
+  case "$k" in ''|*[!a-z_]*) die "bad setting name: $k";; esac
+  case "$v" in '') die "prefs set needs a value";; *'#'*) die "a value cannot hold #: text after # is a comment";; esac
+  msg="$(prefs_check <(printf '%s: %s\n' "$k" "$v") | grep -E '^(UNREAD|UNKNOWN|BAD) ' | head -n 1 | sed 's/^[A-Z]* line 1: //')"
+  [ -z "$msg" ] || die "refusing: $msg. Nothing changed"
+  prefs_lock; PREFS_LOADED=0; prefs_load   # read the file again under the lock
+  old="$(pref "$k" "(not in the file)")"
+  new="$(awk -v k="$k" -v v="$v" '{ L = $0; sub(/\r$/, "", L)
+      if (!done && index(L, k ":") == 1) { c = ""; p = index(L, "#"); if (p) c = "   " substr(L, p); print k ": " v c; done = 1; next }
+      print L } END { if (!done) print k ": " v }' "$f")" || die "write refused"
+  new="$(prefs_render <(printf '%s\n' "$new"))" || die "write refused"
+  printf '%s\n' "$new" | atomic_write "$f" || die "write refused"; PREFS_LOADED=0
+  append_line "$ROOT/PREFERENCES-LOG.md" "$(stamp) SET $k: $old -> $v${HOLDER:+ by $HOLDER}"
+  echo "SET $k: $old -> $v"; prefs_notes
+}
+cmd_prefs(){ local line k   # prefs: the value in use for each setting. prefs --check: lines that ddctl cannot read. prefs set KEY VALUE
+  if [ "${1:-}" = --check ]; then
+    [ -f "$ROOT/PREFERENCES.md" ] || { echo "OK: there is no PREFERENCES.md, so ddctl uses the default of each setting"; return 0; }
+      [ -r "$ROOT/PREFERENCES.md" ] || { echo "NOREAD: PREFERENCES.md has no read right for this user, so ddctl uses the default of each setting. Give the file its read right back"; return 1; }
+    prefs_notes; prefs_check "$ROOT/PREFERENCES.md"; return; fi
+  if [ "${1:-}" = --classes ]; then prefs_classes; return; fi
+  if [ "${1:-}" = set ]; then shift; split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}
+    [ $# -ge 2 ] || die "usage: ddctl prefs set KEY VALUE [--holder H] (only when the user asked for the change)"
+    prefs_set "$@"; return; fi
+  [ $# -eq 0 ] || die "usage: ddctl prefs [--check] | prefs --classes | prefs set KEY VALUE"
+  pref_defaults | while IFS= read -r line; do k="${line%%:*}"; echo "$k: $(pref "$k" "${line#*: }")"; done; }
+
+CMD="${1:-help}"; [ $# -gt 0 ] && shift
+# --boot VALUE on each command: the boot value of the cloud workspace of the caller (boot_note). It is taken out of the words here.
+case " $* " in *" --boot "*) BA=(); BF=""; while [ $# -gt 0 ]; do case "$1" in
+    --boot) [ $# -ge 2 ] || die "--boot needs a value: the boot value of your cloud workspace"; BOOT="$2"; BF=1; shift 2;;
+    *) BA[${#BA[@]}]="$1"; shift;; esac; done; set -- ${BA[@]+"${BA[@]}"}
+  if [ -n "$BF" ]; then case "$BOOT" in ''|*[!A-Za-z0-9-]*) die "--boot takes letters, digits and dashes, 4 to 64 characters";; esac
+    { [ "${#BOOT}" -ge 4 ] && [ "${#BOOT}" -le 64 ]; } || die "--boot takes letters, digits and dashes, 4 to 64 characters"; fi;; esac
+case "$CMD" in
+  version) echo "ddctl $DDCTL_VERSION";;
+  help|-h|--help) cat <<'HELP'
+ddctl 1.21.0: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
+Exit codes: 0 done, 1 rejected, 2 refused or bad input, 3 wrong project folder, 4 held by
+another session, 5 conflict, 6 drift, 7 a time limit is reached (timer). While a lease is valid, only its holder can change the
+task or job: add --holder H (the name from "task start" or "claim") to the commands marked +H.
+  init-root PATH/Durable-Dispatch (also adds new preference lines)     init PID PROJECT_DIR          identify PID PROJECT_DIR [--rebind]
+  index PID | index --names                state PID [JOB]               model TYPE | workers [MODE] | nonce | version
+  prefs (values in use) | prefs --check (lines that ddctl cannot read, and settings that work against each other)
+  prefs set KEY VALUE [+H] (only when the user asked: checks the value, keeps comments, logs the change in PREFERENCES-LOG.md)
+  task PID start HOLDER MIN "TEXT" | take HOLDER MIN [--new-prompt|--continue-run] | renew HOLDER MIN | show | pause ["WHY"]
+  task PID next "TEXT" +H | ruled-out "APPROACH: WHY" +H | handoff ["NEXT"] +H | done +H
+  task PID yield "NEXT" [WAITS] +H        yield PID JOB "NEXT" [WAITS] +H      WAITS: --wait-for "TEXT" --after-job JOB --after-time +30m|TIME
+  wait PID [JOB] "WHAT IT WAITS FOR" +H   timer PID [JOB] [+H]: GO, LAST_STEP or WRAP_UP (exit 7) by agent_max_running_timeout and agent_max_idle_timeout
+  checkpoint PID [JOB] "WHAT WAS SAVED" +H   record that you saved your place (checkpoint_minutes). It keeps the lease alive
+  step PID JOB "WHAT IS DONE" ["NEXT STEP"] +H | step PID "NEXT STEP" +H   progress (a job) or task next (the task), then the timer line (exit 7 at WRAP_UP)
+         Each command with +H in a cloud workspace also prints CHECKPOINT_DUE when a declared wait passed checkpoint_minutes with no save, and the timer line last at LAST_STEP or WRAP_UP
+  ticket PID JOB --goal T --scope T --done T --venue desktop|cloud|either --model T [--depends J] [--parent J] [--supersedes J] --issuer H
+         [--allow-test-delete PATH]...   (only when the user asked to delete that test file)
+  claim PID JOB HOLDER MIN [--force]      release PID JOB               progress PID JOB "TEXT" +H  pause PID JOB ["WHY"]
+  seal PID JOB 0|1|2 [--reason T] [--secrets-ok WHY] [--sealed-by W --worker-exit "EXIT 0 nonce=N"] +H      accept PID JOB
+  apply PID JOB PROJECT_DIR --holder H [--minutes M] [--resume]        recover PID JOB PROJECT_DIR [--fix]
+  rollback PID JOB PROJECT_DIR ["WHY"] [--force] +H
+  finish PID JOB 0 APPLIED|1 NEEDS_REVISION|1 REJECTED ["NOTE"] [--root PROJECT_DIR] [--as-is] +H
+  snapshot PID PROJECT_DIR FILE...        restore PID SNAPSHOT PROJECT_DIR              log PID "TEXT"
+  result CHAT_ID EVENT "WHAT HAPPENED" [--did "TEXT"] [--project PID] [--session LINK] [--needed yes|no|unknown]
+         EVENT: RESTART_RECOVERED INTERRUPTION_RESUMED YIELD_CONTINUED GUARD_REFUSED ROLLBACK TRANSFER_CAUGHT MISS OTHER CORRECTION
+  result CHAT_ID CORRECTION "WHAT IS WRONG" --corrects "TIME EVENT [N]" [--in-chat CHAT_ID] [--event EVENT|NONE] [--needed ANSWER]
+         the summary applies it: the later correction wins, NONE is not counted. The wrong entry stays as it is
+  results --summary | --show [CHAT_ID], with --purpose "WHY" [--chat CHAT_ID] [--user-asked]   (only to measure the plugin: each read is recorded)
+         --show with no CHAT_ID also prints AUTO.log. The summary splits the missed saves: MISSED_SAVES, MISSED_SAVE_MINUTES
+  route: the cutoffs for small work and linked_apply in one line (route, route_min_tool_calls, route_min_files)
+  archive PID [--days N]                  usage [--warn SIZE]           purge PID --older-than DAYS|--all|--auto [--dry-run] | --stop-asking DAYS
+  claim ... --force --reason "WHY": a forced claim needs a reason. ddctl writes it to the project LOG.md
+  test-session PID "LABEL" --holder H | test-session PID --count --holder H   (test_sessions_max: 0 means off)
+  tokens PID add N [JOB] --holder H | tokens PID show --holder H   (worker_token_limit, exceed_worker_token_limit, for one chat session)
+  workers [MODE] --holder H: also the token state of that chat session      prefs --classes: enforced, signaled or text for each setting
+  real-world-results/AUTO.log: ddctl adds one line of codes for some events by itself. results --summary counts them after AUTO:
+  saved WORK [--used]: a checkpoint is in checkpoints/WORK, or (--used) a session took its files back from there
+  --boot VALUE on a command with a holder: the boot value of your cloud workspace. A new value gives RESTART_SEEN
+  RESULT_DUE: ddctl recorded an event by itself and asks for one entry (ddctl result ... --needed yes|no|unknown)
+  run PID start HOURS|default [--prompt] +H   a continuous run (references/long-runs.md). Above max_prompt_hours only with --prompt
+         (hours that the user stated) and enable_user_prompt_to_override_max_prompt_hours: on. Whole hours only
+  run PID watchdog TRIGGER_ID +H | run PID end "WHY" +H | run PID show
+  monitor PID [--seconds S] [--fired] [+H]   the local monitor of a run: one check, or a check each 30 s for S seconds (at most 170).
+         Lines: RUN_OK RUN_WAITING RESUME_DUE RUN_LIMIT (exit 7) RUN_DONE RUN_ENDED RUN_NONE WATCHDOG_DUE WATCHDOG_STALE WATCHDOG_DELETE MONITOR_RESTARTED
+  task start gives each new task the limit of max_prompt_hours. Each command with +H prints RUN_LIMIT when the run passed its limit
+         (timer and step: exit 7). task take --new-prompt: a new prompt of the user, so the limit counts again from now.
+         task take --continue-run: a scheduled firing of a continuous run (refused when the run is over)
+HELP
+;;
+  init-root) cmd_init_root "$@";;
+  *) find_root; need_marker
+     case "$CMD" in index|timer|seal|accept|apply|archive|purge|usage|workers|route|model|prefs|result|results|run|monitor) prefs_load;; esac   # these read settings: one read for the whole command
+     case "$CMD" in seal|accept|apply|purge|result|results) if [ -f "$ROOT/PREFERENCES.md" ] && [ ! -r "$ROOT/PREFERENCES.md" ]; then   # a limit of the user can forbid these: with no settings, stop
+       die "PREFERENCES.md has no read right for this user, so ddctl cannot know the limits that you set for $CMD (for example protected, project_deletes, linked_apply, real_world_results). $CMD did nothing. Give the file its read right back"; fi;; esac
+     case "$CMD" in state|archive|purge|accept|apply|seal|recover|rollback|finish) pin "${1:-}";; esac   # these walk job folders: see pin
+     if [ "$H256" = false ]; then case "$CMD" in init|identify|seal|accept|apply|finish|rollback|recover|snapshot|restore)   # with no hash tool a hash check cannot pass or fail: stop, do not guess
+       die "this computer has no sha256sum and no shasum, so ddctl cannot check a hash. $CMD did nothing. Install one of the two programs";; esac; fi
+     case "$CMD" in ticket|progress|timer|seal|apply|finish) calls_bump "${1:-}";; task) case "${2:-}" in next|"done") calls_bump "${1:-}";; esac;; esac   # the call counter (CALLS): builtins only. claim counts itself after its first checks
+     case "$CMD" in   # options and word counts, before any change
+       purge) args_ok 1 "--older-than= --all --auto --dry-run --stop-asking=" "$@";; accept|state|log) args_ok 2 "" "$@";;
+       release) args_ok 2 "--holder= --reason=" "$@";; pause) args_ok 3 "--holder= --reason=" "$@";;
+       index) args_ok 1 "--names" "$@";; archive) args_ok 1 "--days=" "$@";; usage) args_ok 0 "--warn=" "$@";;
+       apply) args_ok 3 "--holder= --minutes= --resume" "$@";; finish) args_ok 5 "--holder= --root= --as-is" "$@";;
+       rollback) args_ok 4 "--holder= --force" "$@";; recover) args_ok 3 "--fix" "$@";; restore) args_ok 3 "" "$@";;
+       claim) args_ok 4 "--force --reason=" "$@";; timer) args_ok 2 "--holder=" "$@";; workers) args_ok 1 "--holder=" "$@";; route) args_ok 0 "" "$@";;
+       model) args_ok 1 "" "$@";; progress) args_ok 3 "--holder=" "$@";; saved) args_ok 1 "--used" "$@";;
+     esac
+     case "$CMD" in
+       nonce) cmd_nonce;; init) cmd_init "$@";; identify) cmd_identify "$@";; ticket) cmd_ticket "$@";;
+       result) cmd_result "$@";; results) cmd_results "$@";; saved) cmd_saved "$@";;
+       claim) cmd_claim "$@";; release) cmd_release "$@";; yield) cmd_yield "$@";; wait) cmd_wait "$@";; timer) cmd_timer "$@";; checkpoint) cmd_checkpoint "$@";; step) cmd_step "$@";; progress) cmd_progress "$@";; pause) cmd_pause "$@";; log) cmd_log "$@";; task) cmd_task "$@";;
+       seal) cmd_seal "$@";; accept) cmd_accept "$@";; state) cmd_state "$@";; index) cmd_index "$@";;
+       apply) cmd_apply "$@";; recover) cmd_recover "$@";; rollback) cmd_rollback "$@";; finish) cmd_finish "$@";;
+       snapshot) cmd_snapshot "$@";; restore) cmd_restore "$@";;
+       tokens) cmd_tokens "$@";; test-session) cmd_test_session "$@";; run) cmd_run "$@";; monitor) cmd_monitor "$@";;
+       archive) cmd_archive "$@";; usage) cmd_usage "$@";; purge) cmd_purge "$@";; workers) cmd_workers "$@";; route) cmd_route;; model) cmd_model "$@";; prefs) cmd_prefs "$@";;
+       *) die "unknown command $CMD (try ddctl help)";;
+     esac;;
+esac

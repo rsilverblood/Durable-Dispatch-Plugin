@@ -1,0 +1,605 @@
+#!/usr/bin/env bash
+# ddctl: helper for the durable-dispatch skills. Runs on bash 3.2+ (macOS) and Linux.
+# Safety rules built into every command:
+#   - it writes only inside the folder named Claude-Handoff that holds .ddctl-root;
+#   - it deletes only job folders inside one project's archive/ folder (purge);
+#   - it changes project files only in apply, rollback and restore, and only at
+#     checked relative paths (no "..", no absolute paths, no .git, no symlinks out);
+#   - on a computer that blocks deletes, its own files are overwritten in place, so
+#     normal work needs no delete permission (see atomic_write).
+DDCTL_VERSION=1.1.0
+set -u
+export LC_ALL=C
+
+die(){ echo "ddctl: $*" >&2; exit 2; }
+now(){ echo "${DD_NOW:-$(date -u +%s)}"; }
+fmt_epoch(){ date -u -d "@$1" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%MZ; }
+month_of(){ date -u -d "@$1" +%Y-%m 2>/dev/null || date -u -r "$1" +%Y-%m; }
+stamp(){ fmt_epoch "$(now)"; }
+h256(){ if command -v shasum >/dev/null 2>&1; then shasum -a 256 -- "$1" | cut -c1-64; else sha256sum -- "$1" | cut -c1-64; fi; }
+hash_or_dash(){ if [ -f "$1" ] && [ ! -L "$1" ]; then h256 "$1"; else echo -; fi; }
+canon_dir(){ (cd "$1" 2>/dev/null && pwd -P); }
+crashpoint(){ if [ "${DD_CRASH_AT:-}" = "$1" ]; then echo "ddctl: simulated crash at $1" >&2; exit 99; fi; }
+is_hex64(){ printf '%s' "$1" | grep -Eq '^[0-9a-f]{64}$'; }
+
+ROOT=""
+find_root(){
+  local r="${DD_ROOT:-$(dirname "$0")/..}"
+  r="$(canon_dir "$r")" || die "handoff root not found"
+  [ "$r" != "/" ] || die "refusing root /"
+  [ "$(basename "$r")" = "Claude-Handoff" ] || die "refusing: the root must be a folder named Claude-Handoff, not $r"
+  ROOT="$r"
+}
+need_marker(){ [ -f "$ROOT/.ddctl-root" ] || die "refusing: $ROOT has no .ddctl-root marker; run ddctl init-root"; }
+
+valid_pid(){ printf '%s' "$1" | grep -Eq '^[a-z0-9][a-z0-9._-]{0,63}$' || die "bad project id: $1"; }
+valid_job(){ printf '%s' "$1" | grep -Eq '^[0-9]{8}-[0-9]{4}-[a-z0-9][a-z0-9-]{0,60}$' || die "bad job name: $1"; }
+PD(){ echo "$ROOT/projects/$1"; }
+JD(){ echo "$ROOT/projects/$1/jobs/$2"; }
+
+# in_root PATH: PATH's parent resolves inside ROOT, and PATH is not a symlink.
+in_root(){
+  local p="$1" par cp
+  case "$p" in *$'\n'*) return 1;; esac
+  [ -L "$p" ] && return 1
+  par="$(dirname "$p")"; cp="$(canon_dir "$par")" || return 1
+  case "$cp/" in "$ROOT"/*) return 0;; esac
+  return 1
+}
+mkd(){ # mkd DIR: check the nearest existing ancestor BEFORE creating anything
+  local p="$1" anc ca
+  case "$p" in "$ROOT"/*) ;; *) die "refusing mkdir outside root: $p";; esac
+  case "/$p/" in */../*|*/./*) die "refusing path with . or ..: $p";; esac
+  anc="$p"; while [ ! -e "$anc" ] && [ ! -L "$anc" ]; do anc="$(dirname "$anc")"; done
+  ca="$(canon_dir "$anc")" || die "refusing: $anc is not a folder"
+  case "$ca/" in "$ROOT"/*) ;; *) die "refusing: $p resolves outside root";; esac
+  mkdir -p -- "$p" || die "mkdir failed: $p"
+}
+inplace_write(){ # inplace_write DEST < content: overwrite DEST in place, then check it
+  local c; c="$(cat; printf x)"; c="${c%x}"
+  printf '%s' "$c" > "$1" || return 1
+  [ "$(cat -- "$1"; printf x)" = "${c}x" ]
+}
+atomic_write(){ # atomic_write DEST < content
+  local dest="$1" tmp; in_root "$dest" || die "refusing write outside handoff root: $dest"
+  # Some computers block deletes in connected folders, and a rename over an existing file
+  # is a delete there. After the first such refusal, .no-replace makes ddctl overwrite in place.
+  if [ -e "$dest" ] && [ -f "$ROOT/.no-replace" ]; then inplace_write "$dest"; return; fi
+  tmp="$dest.tmp.$$"; in_root "$tmp" || die "refusing write outside handoff root: $tmp"
+  cat > "$tmp" || return 1
+  mv -f -- "$tmp" "$dest" 2>/dev/null && return 0
+  [ -f "$dest" ] && [ -f "$tmp" ] || return 1
+  [ -f "$ROOT/.no-replace" ] || printf 'This computer blocks replacing a file. ddctl overwrites its own files in place.\n' > "$ROOT/.no-replace"
+  cat -- "$tmp" > "$dest" && [ "$(h256 "$tmp")" = "$(h256 "$dest")" ]
+}
+append_line(){ in_root "$1" || die "refusing write outside handoff root: $1"; printf '%s\n' "$2" >> "$1"; }
+
+# relpath_ok REL: a plain relative path with no "", ".", "..", ".git" parts.
+relpath_ok(){
+  local p="$1" c rest
+  [ -n "$p" ] || return 1
+  case "$p" in /*|*\\*|*$'\n'*|-*) return 1;; esac
+  rest="$p/"
+  while [ -n "$rest" ]; do c="${rest%%/*}"; rest="${rest#*/}"
+    case "$c" in ''|.|..|.git) return 1;; esac
+  done
+}
+# proj_ok BASE REL: REL is a safe target inside canonical project root BASE.
+proj_ok(){
+  local base="$1" rel="$2" p anc ca
+  relpath_ok "$rel" || return 1
+  p="$base/$rel"; [ -L "$p" ] && return 1
+  anc="$(dirname "$p")"
+  while [ ! -d "$anc" ]; do anc="$(dirname "$anc")"; done
+  ca="$(canon_dir "$anc")" || return 1
+  case "$ca/" in "$base"/*) return 0;; esac
+  return 1
+}
+
+pref(){ # pref KEY DEFAULT
+  local f="$ROOT/PREFERENCES.md" v=""
+  [ -f "$f" ] && v="$(sed -n "s/^$1:[[:space:]]*//p" "$f" | head -n1 | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//')"
+  if [ -n "$v" ]; then echo "$v"; else echo "$2"; fi
+}
+bytes_of(){
+  local n u; n="$(printf '%s' "$1" | sed 's/[^0-9].*//')"; u="$(printf '%s' "$1" | sed 's/^[0-9]*//' | tr 'a-z' 'A-Z' | tr -d ' ')"
+  [ -n "$n" ] || { echo 1073741824; return; }
+  case "$u" in ''|B) echo "$n";; K|KB) echo $((n*1024));; M|MB) echo $((n*1048576));; G|GB) echo $((n*1073741824));; *) echo 1073741824;; esac
+}
+human(){ awk -v b="$1" 'BEGIN{ if (b>=1073741824) printf "%.1f GB", b/1073741824; else if (b>=1048576) printf "%.1f MB", b/1048576; else printf "%d KB", b/1024 }'; }
+dir_bytes(){ local k; k="$(du -sk "$1" 2>/dev/null | cut -f1)"; echo $(( ${k:-0} * 1024 )); }
+
+nonce_of(){ sed -n 's/^Nonce: //p' "$1/TICKET.md" 2>/dev/null | head -n1; }
+lease_holder(){ # prints holder and returns 0 when DIR has a valid lease
+  local f="$1/LEASE" u h; [ -f "$f" ] || return 1
+  u="$(sed -n 's/^until: //p' "$f")"; h="$(sed -n 's/^holder: //p' "$f")"
+  if [ -n "$u" ] && [ "$u" -gt "$(now)" ]; then echo "$h"; return 0; fi
+  return 1
+}
+payload(){ # payload JOBDIR: worker files covered by the seal
+  (cd "$1" && find . \( -path ./backup -o -path ./removed -o -path ./scratch \) -prune -o -type f -print) | sed 's|^\./||' \
+    | grep -v -E '^(TICKET\.md|MANIFEST\.txt|RESULT\.md|LEASE|PROGRESS\.md|PAUSED)$' | grep -v -E '\.tmp(\.[0-9]+)?$' | sort
+}
+has_symlinks(){ [ -n "$( (cd "$1" && find . \( -path ./backup -o -path ./removed -o -path ./scratch \) -prune -o -type l -print) )" ]; }
+changes(){ grep -v -E '^[[:space:]]*(#|$)' "$1/CHANGES.txt" 2>/dev/null; }
+superseded(){ grep -l -x "Supersedes: $2" "$(PD "$1")"/jobs/*/TICKET.md >/dev/null 2>&1; }
+
+job_state(){ # job_state PID JOB
+  local d n last; d="$(JD "$1" "$2")"
+  [ -f "$d/TICKET.md" ] || { echo UNKNOWN; return; }
+  n="$(nonce_of "$d")"
+  if [ -f "$d/RESULT.md" ]; then
+    last="$(tail -n 1 "$d/RESULT.md")"
+    case "$last" in
+      "EXIT 0 nonce=$n"*) echo APPLIED; return;;
+      "EXIT 1 nonce=$n"*status=REJECTED*) echo REJECTED; return;;
+      "EXIT 1 nonce=$n"*) echo NEEDS_REVISION; return;;
+    esac
+    if lease_holder "$d" >/dev/null; then echo APPLYING; else echo APPLY_INTERRUPTED; fi; return
+  fi
+  if superseded "$1" "$2"; then echo SUPERSEDED; return; fi
+  if [ -f "$d/MANIFEST.txt" ]; then
+    last="$(tail -n 1 "$d/MANIFEST.txt")"
+    case "$last" in
+      "EXIT 0 nonce=$n") echo SUBMITTED; return;;
+      "EXIT 1 nonce=$n"*) echo FAILED; return;;
+      "EXIT 2 nonce=$n"*) echo BLOCKED; return;;
+    esac
+  fi
+  if lease_holder "$d" >/dev/null; then echo IN_PROGRESS
+  elif [ -f "$d/PAUSED" ]; then echo PAUSED
+  elif [ -n "$(payload "$d")" ] || [ -f "$d/PROGRESS.md" ] || [ -f "$d/MANIFEST.txt" ]; then echo INTERRUPTED
+  else echo OPEN; fi
+}
+
+# ---------- commands ----------
+cmd_init_root(){
+  local r="${1:-${DD_ROOT:-}}"
+  [ -n "$r" ] || die "usage: ddctl init-root PATH/Claude-Handoff"
+  [ "$(basename "$r")" = "Claude-Handoff" ] || die "refusing: the folder must be named Claude-Handoff"
+  mkdir -p -- "$r" || die "cannot create $r"; DD_ROOT="$r"; find_root
+  mkd "$ROOT/projects"; mkd "$ROOT/bin"
+  [ -f "$ROOT/.ddctl-root" ] || echo "ddctl root, version $DDCTL_VERSION" | atomic_write "$ROOT/.ddctl-root" || die "write refused"
+  [ -f "$ROOT/PREFERENCES.md" ] || atomic_write "$ROOT/PREFERENCES.md" <<'EOF'
+# durable-dispatch preferences. Change the value after each colon.
+plan: unknown          # pro, max5, max20, ultra, team-standard, team-premium, enterprise-standard, enterprise-premium, unknown
+fable: ask             # never, ask, auto (auto acts as ask where Fable runs on paid usage credits)
+mode: normal           # eco, normal, fast
+max_workers: 4         # more parallel workers than this need your yes (fast mode: 8)
+archive_after_days: 14
+size_warn: 1GB         # warn when one project's handoff folder is larger than this
+auto_purge_days: off   # off, or days after archiving, for example 90
+connector_edits: ask   # ask or never
+resume_prompt: on      # on or off: offer Resume and Investigate choices after an interruption
+EOF
+  echo "ROOT $ROOT"
+}
+cmd_nonce(){
+  local n
+  n="$(openssl rand -hex 16 2>/dev/null)"; printf '%s' "$n" | grep -Eq '^[0-9a-f]{32}$' || n=""
+  [ -n "$n" ] || { n="$(python3 -c 'import secrets;print(secrets.token_hex(16))' 2>/dev/null)"; printf '%s' "$n" | grep -Eq '^[0-9a-f]{32}$' || n=""; }
+  [ -n "$n" ] || { n="$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n')"; printf '%s' "$n" | grep -Eq '^[0-9a-f]{32}$' || n=""; }
+  [ -n "$n" ] || die "no cryptographic random source"
+  echo "$n"
+}
+cmd_init(){ # init PID PROJECT_ROOT
+  [ $# -eq 2 ] || die "usage: ddctl init PID PROJECT_ROOT"
+  valid_pid "$1"; local pd rc first="none" remote="none" top; pd="$(PD "$1")"
+  rc="$(canon_dir "$2")" || die "project root not found: $2"
+  [ -f "$pd/PROJECT.md" ] && die "project $1 exists"
+  mkd "$pd/jobs"; mkd "$pd/archive"; mkd "$pd/snapshots"
+  top="$(git -C "$rc" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  if [ -n "$top" ] && [ "$(canon_dir "$top")" = "$rc" ]; then
+    first="$(git -C "$rc" rev-list --max-parents=0 HEAD 2>/dev/null | tail -n 1)"; [ -n "$first" ] || first="none"
+    remote="$(git -C "$rc" remote get-url origin 2>/dev/null)" || remote="none"
+  fi
+  {
+    echo "# Project $1"; echo "root_name: $(basename "$rc")"; echo "git_first_commit: $first"; echo "git_remote: $remote"
+    if [ "$first" = none ]; then
+      (cd "$rc" && find . -maxdepth 1 -type f ! -name '.*' | sed 's|^\./||' | sort | head -n 3) | while IFS= read -r f; do
+        echo "marker: $(h256 "$rc/$f")  $f"; done
+    fi
+    echo "created: $(stamp)"
+  } | atomic_write "$pd/PROJECT.md" || die "write refused"
+  printf '# Active task: none\nUpdated: %s\nCoordinator: none\n\n## Next step\nnone\n' "$(stamp)" | atomic_write "$pd/STATE.md" || die "write refused"
+  [ -f "$pd/LOG.md" ] || : | atomic_write "$pd/LOG.md" || die "write refused"
+  echo "INIT $1 $rc"
+}
+cmd_identify(){ # identify PID PROJECT_ROOT -> 0 match, 3 mismatch
+  valid_pid "$1"; local pd rc want got ok=0 total=0 h f line
+  pd="$(PD "$1")"; [ -f "$pd/PROJECT.md" ] || die "unknown project $1"
+  rc="$(canon_dir "$2")" || { echo "MISMATCH root not found"; return 3; }
+  want="$(sed -n 's/^root_name: //p' "$pd/PROJECT.md")"
+  [ "$(basename "$rc")" = "$want" ] || { echo "MISMATCH folder name $(basename "$rc") is not $want"; return 3; }
+  want="$(sed -n 's/^git_first_commit: //p' "$pd/PROJECT.md")"
+  if [ "$want" != none ]; then
+    got="$(git -C "$rc" rev-list --max-parents=0 HEAD 2>/dev/null | tail -n 1)"
+    [ "$got" = "$want" ] || { echo "MISMATCH first commit ${got:-none} is not $want"; return 3; }
+  else
+    while IFS= read -r line; do
+      h="${line%%  *}"; f="${line#*  }"; total=$((total+1))
+      [ "$(hash_or_dash "$rc/$f")" = "$h" ] && ok=$((ok+1))
+    done < <(sed -n 's/^marker: //p' "$pd/PROJECT.md")
+    if [ "$total" -gt 0 ] && [ "$ok" -eq 0 ]; then echo "MISMATCH no marker file matches"; return 3; fi
+  fi
+  echo "MATCH $rc"
+}
+cmd_ticket(){ # ticket PID JOB [--goal T] [--scope T] [--done T] [--venue V] [--model T] [--depends T] [--parent T] [--supersedes JOB] [--issuer T]
+  [ $# -ge 2 ] || die "usage: ddctl ticket PID JOB [options]"
+  local pid="$1" job="$2"; shift 2; valid_pid "$pid"; valid_job "$job"
+  local d goal=- scope=- dn=- venue=either model="sonnet, effort medium" deps=none parent=none sup=none issuer=desktop n
+  d="$(JD "$pid" "$job")"; [ -d "$(PD "$pid")" ] || die "unknown project $pid"
+  [ -e "$d/TICKET.md" ] && die "ticket exists; tickets are write-once: $job"
+  while [ $# -gt 0 ]; do [ $# -ge 2 ] || die "option $1 needs a value"
+    case "$1" in --goal) goal="$2";; --scope) scope="$2";; --done) dn="$2";; --venue) venue="$2";; --model) model="$2";;
+      --depends) deps="$2";; --parent) parent="$2";; --supersedes) sup="$2";; --issuer) issuer="$2";; *) die "unknown option $1";; esac; shift 2
+  done
+  case "$venue" in desktop|cloud|either) ;; *) die "venue must be desktop, cloud or either";; esac
+  [ "$sup" = none ] || valid_job "$sup"
+  mkd "$d"; n="$(cmd_nonce)"
+  { echo "# Ticket $job"; echo "Nonce: $n"; echo "Issued: $(stamp) by $issuer"; echo "Issued-epoch: $(now)"; echo "Goal: $goal"; echo "Scope: $scope"
+    echo "Done when: $dn"; echo "Venue: $venue"; echo "Model: $model"; echo "Depends on: $deps"; echo "Parent: $parent"; echo "Supersedes: $sup"; } | atomic_write "$d/TICKET.md" || die "write refused"
+  echo "TICKET $job nonce=$n"
+}
+jobdir(){ valid_pid "$1"; valid_job "$2"; local d; d="$(JD "$1" "$2")"; [ -f "$d/TICKET.md" ] || die "no ticket for $2"; echo "$d"; }
+cmd_claim(){ # claim PID JOB HOLDER MINUTES [--force]
+  [ $# -ge 4 ] || die "usage: ddctl claim PID JOB HOLDER MINUTES [--force]"
+  local d h; d="$(jobdir "$1" "$2")" || exit 2
+  printf '%s' "$4" | grep -Eq '^[0-9]{1,5}$' || die "minutes must be a number"
+  if h="$(lease_holder "$d")" && [ "$h" != "$3" ] && [ "${5:-}" != --force ]; then
+    echo "ddctl: job $2 is held by $h until $(fmt_epoch "$(sed -n 's/^until: //p' "$d/LEASE")")" >&2; exit 4; fi
+  printf 'holder: %s\nuntil: %s\nclaimed: %s\n' "$3" $(( $(now) + $4 * 60 )) "$(stamp)" | atomic_write "$d/LEASE" || die "write refused"
+  echo "CLAIMED $2 by $3 for $4 min"
+}
+cmd_release(){ local d; d="$(jobdir "$1" "$2")" || exit 2; printf 'holder: none\nuntil: 0\nreleased: %s\n' "$(stamp)" | atomic_write "$d/LEASE" || die "write refused"; echo "RELEASED $2"; }
+cmd_progress(){ local d; d="$(jobdir "$1" "$2")" || exit 2; append_line "$d/PROGRESS.md" "$(stamp) ${3:-}"; }
+cmd_pause(){ local d; d="$(jobdir "$1" "$2")" || exit 2; echo "paused: $(stamp) ${3:-by the user}" | atomic_write "$d/PAUSED" || die "write refused"; cmd_release "$1" "$2" >/dev/null; echo "PAUSED $2"; }
+cmd_log(){ valid_pid "$1"; append_line "$(PD "$1")/LOG.md" "$(stamp) ${2:-}"; }
+task_get(){ sed -n "s/^$2: //p" "$1" 2>/dev/null | head -n 1; }
+task_set(){ # task_set FILE KEY VALUE (one line)
+  local f="$1" k="$2" v out; v="$(printf '%s' "$3" | tr '\n' ' ')"
+  out="$(grep -v "^$k: " "$f"; echo "$k: $v")"; printf '%s\n' "$out" | atomic_write "$f" || die "write refused"
+}
+cmd_task(){ # task PID start HOLDER MINUTES TEXT | next TEXT | renew HOLDER MINUTES | handoff [NEXT] | pause [REASON] | done | show
+  valid_pid "$1"; local pd f act u; pd="$(PD "$1")"; [ -d "$pd" ] || die "unknown project $1"; f="$pd/TASK"; act="${2:-show}"
+  case "$act" in
+    start) [ $# -ge 5 ] || die "usage: ddctl task PID start HOLDER MINUTES TEXT"
+      printf '%s' "$4" | grep -Eq '^[0-9]{1,5}$' || die "minutes must be a number"
+      u="$(task_get "$f" until)"
+      if [ "$(task_get "$f" status)" = active ] && [ -n "$u" ] && [ "$u" -gt "$(now)" ] && [ "$(task_get "$f" holder)" != "$3" ]; then
+        echo "ddctl: the task is held by $(task_get "$f" holder) until $(fmt_epoch "$u")" >&2; exit 4; fi
+      printf 'task: %s\nstatus: active\nholder: %s\nuntil: %s\nstarted: %s\nnext: start\n' "$(printf '%s' "$5" | tr '\n' ' ')" "$3" $(( $(now) + $4 * 60 )) "$(stamp)" \
+        | atomic_write "$f" || die "write refused"; echo "TASK STARTED";;
+    next) [ -f "$f" ] || die "no task for $1"; task_set "$f" next "${3:-}"; task_set "$f" updated "$(stamp)"; echo "TASK NEXT";;
+    renew) [ -f "$f" ] && [ $# -ge 4 ] || die "usage: ddctl task PID renew HOLDER MINUTES"
+      task_set "$f" holder "$3"; task_set "$f" until $(( $(now) + $4 * 60 )); echo "TASK RENEWED";;
+    pause) [ -f "$f" ] || die "no task for $1"; task_set "$f" status paused; task_set "$f" paused "$(stamp) ${3:-by the user}"; task_set "$f" until 0; echo "TASK PAUSED";;
+    handoff) [ -f "$f" ] || die "no task for $1"; task_set "$f" status handoff; task_set "$f" next "${3:-validate and apply the submitted jobs}"; task_set "$f" holder none; task_set "$f" until 0; echo "TASK HANDED OFF";;
+    "done") [ -f "$f" ] || die "no task for $1"; task_set "$f" status "done"; task_set "$f" until 0; task_set "$f" finished "$(stamp)"; echo "TASK DONE";;
+    show) if [ -f "$f" ]; then cat "$f"; else echo "no task"; fi;;
+    *) die "usage: ddctl task PID start|next|renew|handoff|pause|done|show";;
+  esac
+}
+
+check_changes(){ # check_changes JOBDIR -> 0 if CHANGES.txt is complete and consistent
+  local d="$1" kind base target path bad=0 count=0
+  [ -f "$d/CHANGES.txt" ] || { echo "missing CHANGES.txt"; return 1; }
+  while read -r kind base target path; do
+    count=$((count+1))
+    relpath_ok "$path" || { echo "unsafe path: $path"; bad=1; continue; }
+    case "$kind" in
+      MODIFY) is_hex64 "$base" && is_hex64 "$target" || { echo "bad hashes: $path"; bad=1; } ;;
+      NEW) [ "$base" = - ] && is_hex64 "$target" || { echo "bad hashes: $path"; bad=1; } ;;
+      DELETE) is_hex64 "$base" && [ "$target" = - ] || { echo "bad hashes: $path"; bad=1; } ;;
+      *) echo "bad kind: $kind"; bad=1; continue;;
+    esac
+    if [ "$kind" != DELETE ]; then
+      [ -f "$d/files/$path" ] || { echo "missing files/$path"; bad=1; continue; }
+      [ "$(h256 "$d/files/$path")" = "$target" ] || { echo "target hash differs: files/$path"; bad=1; }
+    fi
+  done < <(changes "$d")
+  [ "$count" -gt 0 ] || { echo "CHANGES.txt lists no changes"; return 1; }
+  return $bad
+}
+cmd_seal(){ # seal PID JOB CODE [--reason T] [--sealed-by W] [--worker-exit LINE]
+  [ $# -ge 3 ] || die "usage: ddctl seal PID JOB CODE [--reason T] [--sealed-by W] [--worker-exit LINE]"
+  local d pid="$1" job="$2" code="$3" reason="" by="" wexit="" n f last extra; shift 3
+  d="$(jobdir "$pid" "$job")" || exit 2
+  while [ $# -gt 0 ]; do [ $# -ge 2 ] || die "option $1 needs a value"
+    case "$1" in --reason) reason="$2";; --sealed-by) by="$2";; --worker-exit) wexit="$2";; *) die "unknown option $1";; esac; shift 2; done
+  case "$code" in 0|1|2) ;; *) die "exit code must be 0, 1 or 2";; esac
+  n="$(nonce_of "$d")"
+  if [ -f "$d/MANIFEST.txt" ]; then last="$(tail -n 1 "$d/MANIFEST.txt")"
+    case "$last" in
+      "EXIT $code nonce=$n"*) [ -f "$d/LEASE" ] && { printf 'holder: none\nuntil: 0\nreleased: %s (sealed)\n' "$(stamp)" | atomic_write "$d/LEASE" || die "write refused"; }
+                             echo "ALREADY_SEALED $job EXIT $code"; return 0;;
+      "EXIT "[012]" nonce=$n"*) die "job $job is already sealed with another exit code";;
+    esac; fi
+  has_symlinks "$d" && die "refusing to seal: the job folder holds a symlink"
+  if [ "$code" = 0 ]; then check_changes "$d" >&2 || die "refusing EXIT 0: the job is incomplete (see above)"; fi
+  if [ -n "$wexit" ]; then case "$wexit" in "EXIT $code nonce=$n"*) ;; *) die "worker exit line does not match this job's nonce and code";; esac; fi
+  extra=""; [ "$code" = 1 ] && [ -n "$reason" ] && extra=" reason=$reason"; [ "$code" = 2 ] && [ -n "$reason" ] && extra=" question=$reason"
+  crashpoint seal:before-manifest
+  { payload "$d" | while IFS= read -r f; do printf '%s  %s\n' "$(h256 "$d/$f")" "$f"; done
+    [ -n "$by" ] && echo "sealed-by: $by"
+    echo "EXIT $code nonce=$n$extra"; } | atomic_write "$d/MANIFEST.txt" || die "write refused"
+  [ -f "$d/LEASE" ] && { printf 'holder: none\nuntil: 0\nreleased: %s (sealed)\n' "$(stamp)" | atomic_write "$d/LEASE" || die "write refused"; }
+  echo "SEALED $job EXIT $code"
+}
+cmd_accept(){ # accept PID JOB -> 0 accept, 1 reject
+  local d n last line h f listed actual; d="$(jobdir "$1" "$2")" || exit 2; n="$(nonce_of "$d")"
+  rej(){ echo "REJECT $2: $1"; return 1; }
+  [ -f "$d/MANIFEST.txt" ] || { rej "no MANIFEST.txt" "$2"; return 1; }
+  last="$(tail -n 1 "$d/MANIFEST.txt")"
+  [ "$last" = "EXIT 0 nonce=$n" ] || { rej "last line is not EXIT 0 with this job's nonce" "$2"; return 1; }
+  has_symlinks "$d" && { rej "job folder holds a symlink" "$2"; return 1; }
+  while IFS= read -r line; do h="${line%%  *}"; f="${line#*  }"
+    [ "$(hash_or_dash "$d/$f")" = "$h" ] || { rej "hash differs: $f" "$2"; return 1; }
+  done < <(grep -E '^[0-9a-f]{64}  ' "$d/MANIFEST.txt")
+  listed="$(grep -E '^[0-9a-f]{64}  ' "$d/MANIFEST.txt" | cut -c67- | sort)"; actual="$(payload "$d")"
+  [ "$listed" = "$actual" ] || { rej "files differ from the manifest: $(comm -3 <(echo "$listed") <(echo "$actual") | tr -d '\t' | tr '\n' ' ')" "$2"; return 1; }
+  if [ -f "$d/RESULT.md" ]; then case "$(tail -n 1 "$d/RESULT.md")" in "EXIT 0 "*) rej "already applied" "$2"; return 1;; esac; fi
+  superseded "$1" "$2" && { rej "superseded by a newer job" "$2"; return 1; }
+  check_changes "$d" >/dev/null || { rej "CHANGES.txt is inconsistent" "$2"; return 1; }
+  echo "ACCEPT $2"
+}
+cmd_state(){ # state PID [JOB]
+  valid_pid "$1"; local pd j h; pd="$(PD "$1")"; [ -d "$pd/jobs" ] || die "unknown project $1"
+  if [ $# -ge 2 ]; then valid_job "$2"; job_state "$1" "$2"; return; fi
+  for j in "$pd"/jobs/*/; do [ -d "$j" ] || continue; j="$(basename "$j")"
+    h="$(lease_holder "$(JD "$1" "$j")")" || h=""
+    printf '%-48s %-18s %s\n' "$j" "$(job_state "$1" "$j")" "${h:+held by $h}"; done
+}
+cmd_index(){ # open work, size warnings and purge candidates across all projects
+  local pd pid j s line limit b days cnt at t; limit="$(bytes_of "$(pref size_warn 1GB)")"; days="$(pref auto_purge_days off)"; t="$(now)"
+  for pd in "$ROOT"/projects/*/; do [ -d "$pd" ] || continue; pid="$(basename "$pd")"; line=""
+    for j in "$pd"jobs/*/; do [ -d "$j" ] || continue; s="$(job_state "$pid" "$(basename "$j")")"
+      case "$s" in APPLIED|REJECTED|SUPERSEDED) ;; *) line="$line $(basename "$j")=$s";; esac; done
+    [ -n "$line" ] && echo "OPEN $pid:$line"
+    if [ -f "$pd/TASK" ]; then s="$(task_get "$pd/TASK" status)"; at="$(task_get "$pd/TASK" until)"
+      case "$s" in
+        active) if [ -n "$at" ] && [ "$at" -gt "$t" ]; then echo "TASK $pid: active, held by $(task_get "$pd/TASK" holder): $(task_get "$pd/TASK" task)"
+                else echo "INTERRUPTED_TASK $pid: $(task_get "$pd/TASK" task) | next: $(task_get "$pd/TASK" next)"; fi;;
+        paused) echo "PAUSED_TASK $pid: $(task_get "$pd/TASK" task)";;
+        handoff) echo "HANDOFF_TASK $pid: $(task_get "$pd/TASK" task) | next: $(task_get "$pd/TASK" next)";;
+      esac
+    fi
+    b="$(dir_bytes "$pd")"; [ "$b" -gt "$limit" ] && echo "SIZE $pid: $(human "$b") is over the $(human "$limit") limit"
+    if [ "$days" != off ]; then cnt=0
+      for j in "$pd"archive/*/*/; do [ -f "$j/ARCHIVED_AT" ] || continue; at="$(cat "$j/ARCHIVED_AT")"
+        [ $((t - at)) -ge $((days * 86400)) ] && cnt=$((cnt+1)); done
+      [ "$cnt" -gt 0 ] && echo "PURGE $pid: $cnt archived jobs are older than $days days"
+    fi
+  done
+  return 0
+}
+read_entries(){ ENTRIES="$(changes "$1")"; }
+cmd_apply(){ # apply PID JOB PROJECT_ROOT [--holder H] [--minutes M] [--resume]
+  [ $# -ge 3 ] || die "usage: ddctl apply PID JOB PROJECT_ROOT [--holder H] [--minutes M] [--resume]"
+  local pid="$1" job="$2" d rc holder=desktop mins=30 resume=0 st kind base target path cur drift="" i=0; shift 2
+  d="$(jobdir "$pid" "$job")" || exit 2; rc="$(canon_dir "$1")" || die "project root not found: $1"; shift
+  while [ $# -gt 0 ]; do case "$1" in --holder) holder="$2"; shift 2;; --minutes) mins="$2"; shift 2;; --resume) resume=1; shift;; *) die "unknown option $1";; esac; done
+  cmd_identify "$pid" "$rc" >/dev/null || { cmd_identify "$pid" "$rc"; exit 3; }
+  st="$(job_state "$pid" "$job")"
+  case "$st" in
+    SUBMITTED) ;;
+    APPLY_INTERRUPTED) [ "$resume" = 1 ] && [ "$(classify "$d" "$rc")" = NONE_APPLIED ] || die "job is APPLY_INTERRUPTED: run ddctl recover first";;
+    *) die "job is $st, not SUBMITTED";;
+  esac
+  cmd_accept "$pid" "$job" >/dev/null || { cmd_accept "$pid" "$job"; exit 1; }
+  cmd_claim "$pid" "$job" "$holder" "$mins" >/dev/null || exit 4
+  if [ "$resume" = 1 ]; then append_line "$d/RESULT.md" "Restarted: $(stamp)"
+  else printf '# Result for %s\nStarted: %s\nProject root: %s\n' "$job" "$(stamp)" "$rc" | atomic_write "$d/RESULT.md" || die "write refused"; fi
+  crashpoint apply:after-writeahead
+  read_entries "$d"
+  while read -r kind base target path; do
+    proj_ok "$rc" "$path" || { finish_job "$d" 1 REJECTED "unsafe path in CHANGES.txt: $path"; echo "REJECTED unsafe path: $path"; exit 6; }
+    cur="$(hash_or_dash "$rc/$path")"
+    case "$kind" in MODIFY|DELETE) [ "$cur" = "$base" ] || drift="$drift; $path (now $cur)";; NEW) [ "$cur" = - ] || drift="$drift; $path (already exists)";; esac
+  done <<< "$ENTRIES"
+  if [ -n "$drift" ]; then finish_job "$d" 1 NEEDS_REVISION "drift:${drift#;}"; echo "DRIFT$drift"; exit 6; fi
+  mkd "$d/backup"
+  while read -r kind base target path; do
+    case "$kind" in MODIFY|DELETE) mkd "$(dirname "$d/backup/$path")"; cp -p -- "$rc/$path" "$d/backup/$path" || die "backup failed: $path";; esac
+  done <<< "$ENTRIES"
+  : | atomic_write "$d/backup/.complete" || die "write refused"
+  crashpoint apply:after-backup
+  while read -r kind base target path; do
+    case "$kind" in MODIFY|NEW)
+      proj_ok "$rc" "$path" || die "unsafe path: $path"
+      mkdir -p -- "$(dirname "$rc/$path")" && proj_ok "$rc" "$path" || die "unsafe parent: $path"
+      cp -- "$d/files/$path" "$rc/$path" || die "copy failed: $path"
+      [ "$(h256 "$rc/$path")" = "$target" ] || die "hash after copy differs: $path"
+      i=$((i+1)); [ "$i" -eq 1 ] && crashpoint apply:after-first-copy;;
+    esac
+  done <<< "$ENTRIES"
+  crashpoint apply:after-copies
+  while read -r kind base target path; do
+    [ "$kind" = DELETE ] || continue
+    mkd "$(dirname "$d/removed/$path")"; mv -- "$rc/$path" "$d/removed/$path" || die "move failed: $path. Deletes may be blocked in the project folder: request delete permission for it, then run ddctl recover"
+  done <<< "$ENTRIES"
+  crashpoint apply:after-deletes
+  append_line "$d/RESULT.md" "Applied: $(stamp). Tests pending."
+  echo "APPLIED_PENDING_TESTS $job"
+}
+classify(){ # classify JOBDIR ROOT -> ALL_APPLIED | NONE_APPLIED | PARTIAL | CONFLICT
+  local d="$1" rc="$2" kind base target path cur a=0 na=0 fo=0 tot=0
+  while read -r kind base target path; do tot=$((tot+1)); cur="$(hash_or_dash "$rc/$path")"
+    case "$kind" in
+      MODIFY|NEW) if [ "$cur" = "$target" ]; then a=$((a+1)); elif [ "$cur" = "$base" ]; then na=$((na+1)); else fo=$((fo+1)); fi;;
+      DELETE) if [ "$cur" = - ] && [ -f "$d/removed/$path" ]; then a=$((a+1)); elif [ "$cur" = "$base" ]; then na=$((na+1)); else fo=$((fo+1)); fi;;
+    esac
+  done < <(changes "$d")
+  if [ "$fo" -gt 0 ]; then echo CONFLICT; elif [ "$a" -eq "$tot" ]; then echo ALL_APPLIED; elif [ "$na" -eq "$tot" ]; then echo NONE_APPLIED; else echo PARTIAL; fi
+}
+do_rollback(){ # do_rollback JOBDIR ROOT
+  local d="$1" rc="$2" kind base target path
+  while read -r kind base target path; do
+    proj_ok "$rc" "$path" || die "unsafe path: $path"
+    case "$kind" in
+      MODIFY) if [ "$(hash_or_dash "$rc/$path")" != "$base" ]; then [ -f "$d/backup/$path" ] || die "no backup for $path"; cp -p -- "$d/backup/$path" "$rc/$path"; fi;;
+      DELETE) if [ ! -e "$rc/$path" ]; then mkdir -p -- "$(dirname "$rc/$path")"
+                if [ -f "$d/removed/$path" ]; then cp -p -- "$d/removed/$path" "$rc/$path"; else cp -p -- "$d/backup/$path" "$rc/$path"; fi || die "copy failed: $path"; fi;;
+      NEW) if [ -f "$rc/$path" ]; then mkd "$(dirname "$d/removed/$path")"
+             mv -- "$rc/$path" "$d/removed/$path" || die "move failed: $path. Deletes may be blocked in the project folder: request delete permission for it, then run the rollback again"; fi;;
+    esac
+  done < <(changes "$d")
+  [ "$(classify "$d" "$rc")" = NONE_APPLIED ] || die "rollback did not restore every file"
+  echo "ROLLED_BACK"
+}
+cmd_recover(){ # recover PID JOB PROJECT_ROOT [--fix]
+  [ $# -ge 3 ] || die "usage: ddctl recover PID JOB PROJECT_ROOT [--fix]"
+  local d rc st v; d="$(jobdir "$1" "$2")" || exit 2; rc="$(canon_dir "$3")" || die "project root not found"
+  st="$(job_state "$1" "$2")"
+  [ "$st" = APPLY_INTERRUPTED ] || die "job is $st; recover is only for APPLY_INTERRUPTED"
+  v="$(classify "$d" "$rc")"; echo "$v"
+  if [ "${4:-}" = --fix ]; then
+    case "$v" in
+      PARTIAL) [ -f "$d/backup/.complete" ] || die "backup incomplete; cannot roll back"; do_rollback "$d" "$rc";
+               append_line "$d/RESULT.md" "Recovered: $(stamp). Partial apply rolled back."; echo "NOW NONE_APPLIED: run ddctl apply --resume";;
+      NONE_APPLIED) echo "NOTHING TO UNDO: run ddctl apply --resume";;
+      ALL_APPLIED) append_line "$d/RESULT.md" "Recovered: $(stamp). All changes were in place."; echo "RUN TESTS, then ddctl finish";;
+      CONFLICT) echo "STOP: files changed outside this job; ask the user"; exit 5;;
+    esac
+  fi
+}
+cmd_rollback(){ local d rc; d="$(jobdir "$1" "$2")" || exit 2; rc="$(canon_dir "$3")" || die "project root not found"
+  [ -f "$d/backup/.complete" ] || die "no complete backup for $2"; do_rollback "$d" "$rc"; append_line "$d/RESULT.md" "Rolled back: $(stamp)."; }
+finish_job(){ # finish_job JOBDIR CODE STATUS NOTE
+  local d="$1" n; n="$(nonce_of "$d")"
+  { [ -f "$d/RESULT.md" ] && cat "$d/RESULT.md"; [ -n "${4:-}" ] && echo "Note: $4"; echo "EXIT $2 nonce=$n status=$3 finished=$(now)"; } | atomic_write "$d/RESULT.md" || die "write refused"
+  printf 'holder: none\nuntil: 0\nreleased: %s\n' "$(stamp)" | atomic_write "$d/LEASE" || die "write refused"
+}
+cmd_finish(){ # finish PID JOB CODE STATUS [NOTE]
+  [ $# -ge 4 ] || die "usage: ddctl finish PID JOB 0 APPLIED|1 NEEDS_REVISION|1 REJECTED [NOTE]"
+  local d; d="$(jobdir "$1" "$2")" || exit 2
+  local st4="$4"; [ "$st4" = NEEDS-REVISION ] && st4=NEEDS_REVISION
+  case "$3 $st4" in "0 APPLIED"|"1 NEEDS_REVISION"|"1 REJECTED") ;; *) die "use 0 APPLIED, 1 NEEDS_REVISION or 1 REJECTED";; esac
+  [ -f "$d/RESULT.md" ] || die "no RESULT.md: apply first"
+  case "$(tail -n 1 "$d/RESULT.md")" in "EXIT "*) die "job $2 is already finished";; esac
+  if [ "$3" = 0 ] && [ -n "$(sed -n 's/^Project root: //p' "$d/RESULT.md")" ]; then
+    [ "$(classify "$d" "$(sed -n 's/^Project root: //p' "$d/RESULT.md" | head -n1)")" = ALL_APPLIED ] || die "refusing APPLIED: the files do not match the job's targets"; fi
+  finish_job "$d" "$3" "$st4" "${5:-}"; echo "FINISHED $2 EXIT $3 $st4"
+}
+cmd_snapshot(){ # snapshot PID PROJECT_ROOT REL... -> prints snapshot name
+  [ $# -ge 3 ] || die "usage: ddctl snapshot PID PROJECT_ROOT REL..."
+  valid_pid "$1"; local pid="$1" rc sd name rel; rc="$(canon_dir "$2")" || die "project root not found"; shift 2
+  [ -d "$(PD "$pid")/snapshots" ] || die "unknown project $pid"
+  name="$(now)-$$"; sd="$(PD "$pid")/snapshots/$name"
+  for rel in "$@"; do proj_ok "$rc" "$rel" || die "unsafe path: $rel"; done
+  mkd "$sd/files"; local list=""
+  for rel in "$@"; do
+    if [ -f "$rc/$rel" ]; then mkd "$(dirname "$sd/files/$rel")"; cp -p -- "$rc/$rel" "$sd/files/$rel" || die "copy failed: $rel"; list="$list$(h256 "$rc/$rel")  $rel"$'\n'
+    else list="$list-  $rel"$'\n'; fi
+  done
+  printf '%s' "$list" | atomic_write "$sd/SNAPSHOT.txt" || die "write refused"
+  echo "$rc" | atomic_write "$sd/ROOT" || die "write refused"
+  echo "SNAPSHOT $name"
+}
+cmd_restore(){ # restore PID SNAPSHOT PROJECT_ROOT
+  [ $# -eq 3 ] || die "usage: ddctl restore PID SNAPSHOT PROJECT_ROOT"
+  valid_pid "$1"; printf '%s' "$2" | grep -Eq '^[0-9]+-[0-9]+$' || die "bad snapshot name"
+  local sd rc line h rel; sd="$(PD "$1")/snapshots/$2"; [ -f "$sd/SNAPSHOT.txt" ] || die "no snapshot $2"; rc="$(canon_dir "$3")" || die "project root not found"
+  while IFS= read -r line; do h="${line%%  *}"; rel="${line#*  }"; proj_ok "$rc" "$rel" || die "unsafe path: $rel"
+    if [ "$h" = - ]; then if [ -e "$rc/$rel" ]; then mkd "$(dirname "$sd/removed/$rel")"
+        mv -- "$rc/$rel" "$sd/removed/$rel" || die "move failed: $rel. Deletes may be blocked in the project folder: request delete permission for it, then run the restore again"
+        [ ! -e "$rc/$rel" ] || die "restore check failed: $rel still exists"; fi
+    else mkdir -p -- "$(dirname "$rc/$rel")"; cp -p -- "$sd/files/$rel" "$rc/$rel"; [ "$(h256 "$rc/$rel")" = "$h" ] || die "restore check failed: $rel"; fi
+  done < "$sd/SNAPSHOT.txt"
+  echo "RESTORED $2"
+}
+cmd_archive(){ # archive PID [--days N]
+  valid_pid "$1"; local pid="$1" pd days t j job s fin m sup; pd="$(PD "$1")"; [ -d "$pd/jobs" ] || die "unknown project $1"
+  days="$(pref archive_after_days 14)"; [ "${2:-}" = --days ] && days="$3"; t="$(now)"
+  for j in "$pd"/jobs/*/; do [ -d "$j" ] || continue; job="$(basename "$j")"; s="$(job_state "$pid" "$job")"; fin=""
+    case "$s" in
+      APPLIED|REJECTED) fin="$(tail -n 1 "$j/RESULT.md" | sed -n 's/.* finished=\([0-9]*\).*/\1/p')";;
+      SUPERSEDED) sup="$(grep -l -x "Supersedes: $job" "$pd"/jobs/*/TICKET.md | head -n1)"; fin="$(sed -n 's/^Issued-epoch: //p' "$sup")";;
+      *) continue;;
+    esac
+    [ -n "$fin" ] && [ $((t - fin)) -ge $((days * 86400)) ] || continue
+    m="$(month_of "$t")"; mkd "$pd/archive/$m"; mv -- "$pd/jobs/$job" "$pd/archive/$m/$job"
+    echo "$t" | atomic_write "$pd/archive/$m/$job/ARCHIVED_AT" || die "write refused"; echo "ARCHIVED $job $s"
+  done
+  return 0
+}
+cmd_usage(){
+  local limit pd b a; limit="$(bytes_of "$(pref size_warn 1GB)")"; [ "${1:-}" = --warn ] && limit="$(bytes_of "$2")"
+  for pd in "$ROOT"/projects/*/; do [ -d "$pd" ] || continue; b="$(dir_bytes "$pd")"; a="$(dir_bytes "$pd/archive")"
+    printf '%s total=%s archive=%s%s\n' "$(basename "$pd")" "$(human "$b")" "$(human "$a")" "$( [ "$b" -gt "$limit" ] && echo " OVER_LIMIT=$(human "$limit")")"; done
+}
+purge_dir(){ # purge_dir ARCHIVE_CANON DIR -> deletes DIR only if it is a job folder inside the archive
+  local a="$1" dir="$2" c; [ -L "$dir" ] && { echo "SKIP symlink $dir"; return 1; }
+  c="$(canon_dir "$dir")" || return 1
+  case "$c" in "$a"/*/*) ;; *) echo "SKIP outside archive: $dir"; return 1;; esac
+  case "$c" in "$a"/*/*/*) echo "SKIP too deep: $dir"; return 1;; esac
+  rm -rf -- "$c" 2>/dev/null || { echo "FAILED $(basename "$c"): delete blocked. Request delete permission for Claude-Handoff, then purge again"; return 1; }
+}
+cmd_purge(){ # purge PID --older-than DAYS | --all | --auto [--dry-run]
+  valid_pid "$1"; local pid="$1" a days="" all=0 dry=0 t m j at b freed=0 n=0; shift
+  while [ $# -gt 0 ]; do case "$1" in --older-than) days="$2"; shift 2;; --all) all=1; shift;; --auto) days="$(pref auto_purge_days off)"; shift;; --dry-run) dry=1; shift;; *) die "unknown option $1";; esac; done
+  [ "$days" = off ] && { echo "AUTO_PURGE_OFF"; return 0; }
+  [ "$all" = 1 ] || printf '%s' "$days" | grep -Eq '^[0-9]{1,5}$' || die "give --older-than DAYS, --all or --auto"
+  a="$(canon_dir "$(PD "$pid")/archive")" || die "no archive for $pid"; t="$(now)"
+  for m in "$a"/*/; do m="${m%/}"; [ -d "$m" ] || continue; [ -L "$m" ] && { echo "SKIP symlink $m"; continue; }
+    for j in "$m"/*/; do j="${j%/}"; [ -d "$j" ] || continue
+      if [ "$all" = 0 ]; then [ -f "$j/ARCHIVED_AT" ] || continue; at="$(cat "$j/ARCHIVED_AT")"; [ $((t - at)) -ge $((days * 86400)) ] || continue; fi
+      b="$(dir_bytes "$j")"
+      if [ "$dry" = 1 ]; then echo "WOULD_PURGE $(basename "$j") $(human "$b")"; else purge_dir "$a" "$j" && { echo "PURGED $(basename "$j") $(human "$b")"; freed=$((freed + b)); }; fi
+      n=$((n+1))
+    done
+    [ "$dry" = 1 ] || rmdir -- "$m" 2>/dev/null
+  done
+  echo "TOTAL $n jobs, $(human "$freed") freed"
+}
+cmd_model(){ # model mechanical|standard|complex|security|hardest
+  local plan fable mode fp; plan="$(pref plan unknown)"; fable="$(pref fable ask)"; mode="$(pref mode normal)"
+  case "$plan" in max|max5|max20|ultra|team-premium|enterprise-premium) fp=included;; pro|team-standard|enterprise-standard) fp=credits;; *) fp=unknown;; esac
+  case "${1:-}" in
+    mechanical) echo "model=haiku effort=low";;
+    standard) echo "model=sonnet effort=medium";;
+    complex) if [ "$mode" = eco ]; then echo "model=sonnet effort=high note=eco mode: Opus only after Sonnet fails"; else echo "model=opus effort=medium"; fi;;
+    security) echo "model=opus effort=high note=Fable has extra safeguards for security and biology work";;
+    hardest)
+      if [ "$fable" = never ] || [ "$mode" = eco ]; then echo "model=opus effort=high note=Fable is off in preferences or eco mode"
+      elif [ "$fp" = included ] && [ "$fable" = auto ]; then echo "model=fable note=uses the weekly limit faster than other models; Fable use is capped at half the weekly limit"
+      elif [ "$fp" = included ]; then echo "model=opus effort=high ask=fable note=ask before Fable: it uses the weekly limit faster"
+      elif [ "$fp" = credits ]; then echo "model=opus effort=high ask=fable note=Fable runs on paid usage credits on this plan; ask before each use"
+      else echo "model=opus effort=high ask=fable note=plan unknown; set plan in PREFERENCES.md"; fi;;
+    *) die "usage: ddctl model mechanical|standard|complex|security|hardest";;
+  esac
+}
+cmd_prefs(){ local k; for k in plan fable mode max_workers archive_after_days size_warn auto_purge_days connector_edits resume_prompt; do
+  case "$k" in plan) d=unknown;; fable) d=ask;; mode) d=normal;; max_workers) d=4;; archive_after_days) d=14;; size_warn) d=1GB;; auto_purge_days) d=off;; connector_edits) d=ask;; resume_prompt) d=on;; esac
+  echo "$k: $(pref "$k" "$d")"; done; }
+
+CMD="${1:-help}"; [ $# -gt 0 ] && shift
+case "$CMD" in
+  version) echo "ddctl $DDCTL_VERSION";;
+  help|-h|--help) cat <<'HELP'
+ddctl 1.1.0: helper for the durable-dispatch skills. Exit codes: 0 done, 1 rejected,
+2 refused or bad input, 3 wrong project folder, 4 held by another session, 5 conflict, 6 drift.
+  init-root PATH/Claude-Handoff          init PID PROJECT_DIR          identify PID PROJECT_DIR
+  index                                   state PID [JOB]               prefs | model TYPE | nonce | version
+  task PID start HOLDER MIN "TEXT" | next "TEXT" | renew HOLDER MIN | handoff ["NEXT"] | pause ["WHY"] | done | show
+  ticket PID JOB --goal T --scope T --done T --venue desktop|cloud|either --model T [--depends J] [--parent J] [--supersedes J] --issuer H
+  claim PID JOB HOLDER MIN [--force]      release PID JOB               progress PID JOB "TEXT"     pause PID JOB ["WHY"]
+  seal PID JOB 0|1|2 [--reason T] [--sealed-by W --worker-exit "EXIT 0 nonce=N"]      accept PID JOB
+  apply PID JOB PROJECT_DIR [--holder H] [--minutes M] [--resume]      recover PID JOB PROJECT_DIR [--fix]
+  rollback PID JOB PROJECT_DIR            finish PID JOB 0 APPLIED|1 NEEDS_REVISION|1 REJECTED ["NOTE"]
+  snapshot PID PROJECT_DIR FILE...        restore PID SNAPSHOT PROJECT_DIR              log PID "TEXT"
+  archive PID [--days N]                  usage [--warn SIZE]           purge PID --older-than DAYS|--all|--auto [--dry-run]
+HELP
+;;
+  init-root) cmd_init_root "$@";;
+  *) find_root; need_marker
+     case "$CMD" in
+       nonce) cmd_nonce;; init) cmd_init "$@";; identify) cmd_identify "$@";; ticket) cmd_ticket "$@";;
+       claim) cmd_claim "$@";; release) cmd_release "$@";; progress) cmd_progress "$@";; pause) cmd_pause "$@";; log) cmd_log "$@";; task) cmd_task "$@";;
+       seal) cmd_seal "$@";; accept) cmd_accept "$@";; state) cmd_state "$@";; index) cmd_index;;
+       apply) cmd_apply "$@";; recover) cmd_recover "$@";; rollback) cmd_rollback "$@";; finish) cmd_finish "$@";;
+       snapshot) cmd_snapshot "$@";; restore) cmd_restore "$@";;
+       archive) cmd_archive "$@";; usage) cmd_usage "$@";; purge) cmd_purge "$@";; model) cmd_model "$@";; prefs) cmd_prefs;;
+       *) die "unknown command $CMD (try ddctl help)";;
+     esac;;
+esac

@@ -1,0 +1,2 @@
+# Keep each file byte for byte, on Windows too: the plugin checks the SHA-256 of its script, and bash cannot run a script with CRLF line endings.
+* -text
