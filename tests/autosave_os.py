@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""autosave_os.py [--claude]: does the extra plugin Durable Dispatch Autosave work on this system (Windows with Git Bash, macOS, Linux)?
+"""autosave_os.py [--claude]: do the extra plugin Durable Dispatch Autosave, the undo and one job work on this system (Windows with Git Bash, macOS, Linux)?
 It uses invented files in a new temporary folder, and deletes that folder at the end. With --claude, the real Claude Code also runs the hook. A small stand-in on this
 computer takes the place of the model, so that no sign-in and no key is necessary. Exit code 1: a check failed."""
 import hashlib, http.server, json, os, platform, shutil, subprocess, sys, tempfile, threading, time
@@ -50,17 +50,24 @@ def part_hook():
 def part_ddctl():
     print('PART 2: the undo of the main plugin'); t0 = fresh(); c, o = dd('keep', S, 'index.html', '--note', 'a new title'); check('keep saves a file', c == 0 and 'KEPT' in o, o); put('index.html', b'x\n'); c, o = dd('undo', S); check('undo brings it back', c == 0 and tree() == t0, o)
     c, o = dd('keep', S, '--all'); check('keep --all saves the folder', c == 0 and 'files=4' in o and 'NOT_KEPT' in o, o); put('index.html', b'y\n'); os.remove(os.path.join(P, 'src', 'app.py')); put('gen/new.txt', b'n'); c, o = dd('undo', S); check('the undo of a folder asks first', c == 5 and 'FOLDER_POINT' in o, (c, o)); c, o = dd('undo', S, '--force', '--new'); check('after the yes, the folder is as before', c == 0 and tree() == t0, (o, tree()))
-    n = o.split('TO_TAKE_THIS_BACK ddctl undo PROJECT_DIR ')[-1].split()[0] if 'TO_TAKE_THIS_BACK' in o else 'x'; c, o = dd('undo', S, n); check('an undo can be taken back', c == 0 and open(os.path.join(P, 'index.html'), 'rb').read() == b'y\n' and not os.path.exists(os.path.join(P, 'src', 'app.py')), o)
+    n = o.split('TO_TAKE_THIS_BACK ddctl undo PROJECT_DIR ')[-1].split()[0] if 'TO_TAKE_THIS_BACK' in o else 'x'; li = dd('undo', S, '--list')[1]; c, o = dd('undo', S, n); check('the list of changes names the undo and the way back', 'UNDONE_POINT' in li and li.splitlines()[0].split()[-1] == n, li); check('an undo can be taken back', c == 0 and open(os.path.join(P, 'index.html'), 'rb').read() == b'y\n' and not os.path.exists(os.path.join(P, 'src', 'app.py')), o)
     if WIN: fresh(); c, o = dd('keep', fs(P), 'index.html'); d, x = dd('undo', S, '--list'); check('a project given as C:/... is the same project', c == 0 and x.count('UNDO_POINT') == 1, (o, x))
+def part_job():
+    print('PART 3: one job of the main plugin, from the ticket to the rollback'); t0 = fresh(); J = '20270101-1000-a'; D = os.path.join(R, 'projects', 'my-shop', 'jobs', J); h = lambda b: hashlib.sha256(b).hexdigest(); old = open(os.path.join(P, 'index.html'), 'rb').read(); new = b'<h1>Tea</h1>\r\n'; ab = b'\xc3\xa4 new\n'; gone = open(os.path.join(P, 'nb.ipynb'), 'rb').read()
+    c, o = dd('init', 'my-shop', S); c2, o2 = dd('ticket', 'my-shop', J, '--goal', 'a new title', '--scope', '*', '--done', 'true', '--venue', 'desktop', '--model', 'haiku', '--issuer', 'cloud-x'); c3, o3 = dd('claim', 'my-shop', J, 'cloud-w', '30'); check('a project, a ticket and a claim', c == c2 == c3 == 0, (o, o2, o3))
+    for f, b in (('index.html', new), (ODD.replace('[1]', 'two'), ab)): x = os.path.join(D, 'files', *f.split('/')); os.makedirs(os.path.dirname(x), exist_ok=True); open(x, 'wb').write(b)
+    open(os.path.join(D, 'CHANGES.txt'), 'w', encoding='utf-8', newline='\n').write('MODIFY %s %s index.html\nNEW - %s %s\nDELETE %s - nb.ipynb\n' % (h(old), h(new), h(ab), ODD.replace('[1]', 'two'), h(gone))); open(os.path.join(D, 'PROPOSAL.md'), 'w', newline='\n').write('# Proposal\nA new title.\n')
+    c, o = dd('seal', 'my-shop', J, '0', '--holder', 'cloud-w'); check('the seal', c == 0, o); c, o = dd('apply', 'my-shop', J, S, '--holder', 'desktop-a', '--minutes', '30'); t1 = tree(); check('the apply changes, makes and removes the right files', c == 0 and t1.get('index.html') == h(new)[:10] and t1.get(ODD.replace('[1]', 'two')) == h(ab)[:10] and 'nb.ipynb' not in t1 and len(t1) == len(t0), (o, t1))
+    c, o = dd('rollback', 'my-shop', J, S, 'a test failed', '--holder', 'desktop-a'); check('the rollback brings back each file exactly', c == 0 and tree() == t0, (o, tree(), t0)); c, o = dd('index', 'my-shop'); check('the list of open work names the job', c == 0 and J in o, o)
 def part_time():
-    print('PART 3: time'); fresh(); [put('t%d.txt' % i, b'%d' % i) for i in range(30)]
+    print('PART 4: time'); fresh(); [put('t%d.txt' % i, b'%d' % i) for i in range(30)]
     def med(f, n=11):
         x = []
         for i in range(n): a = time.perf_counter(); f(i); x.append((time.perf_counter() - a) * 1000)
         return sorted(x)[n // 2]
     hook('index.html', 'w'); print('  medians of 11, in ms: start of bash alone %d | first edit of a request %d | a next file %d' % (med(lambda i: sh('true')), med(lambda i: hook('t1.txt', 'a%d' % i)), med(lambda i: hook('t%d.txt' % (i + 10), 'b'))))
 def part_claude():
-    print('PART 4: the real Claude Code runs the hook'); exe = shutil.which('claude'); check('Claude Code is there', bool(exe));
+    print('PART 5: the real Claude Code runs the hook'); exe = shutil.which('claude'); check('Claude Code is there', bool(exe));
     if not exe: return
     print('  version', subprocess.run([exe, '--version'], capture_output=True, text=True).stdout.strip()); t0 = fresh(); j = lambda f: os.path.join(P, *f.split('/')); seen = []
     steps = [('Read', {'file_path': j('index.html')}), ('Edit', {'file_path': j('index.html'), 'old_string': 'Shop', 'new_string': 'Tea'}), ('Read', {'file_path': j(ODD)}), ('Write', {'file_path': j(ODD), 'content': 'new text\n'}), ('Write', {'file_path': j('new/n.txt'), 'content': 'n\n'}), ('Read', {'file_path': j('.env')}), ('Edit', {'file_path': j('.env'), 'old_string': 'KEY=1', 'new_string': 'KEY=2'})]
@@ -85,7 +92,7 @@ def part_claude():
     c, o = dd('undo', S, '--list'); check('the edits are one change', o.count('UNDO_POINT') == 1 and 'files=3' in o, o); c, o = dd('undo', S); t2 = tree(); check('the undo brings back all but .env', c == 0 and {k: v for k, v in t2.items() if k != '.env'} == {k: v for k, v in t0.items() if k != '.env'}, (o, t2))
 def main():
     os.makedirs(os.path.join(R, 'bin')); shutil.copy(DDCTL, os.path.join(R, 'bin', 'ddctl')); print('SYSTEM', platform.platform(), '| python', platform.python_version(), '|', sh('echo "bash $BASH_VERSION $OSTYPE"')[1], '|', BASH); c, o = dd('init-root', '$HOME/Durable-Dispatch'); check('the setup of the records works', c == 0 and os.path.isfile(os.path.join(R, 'PREFERENCES.md')), o)
-    for f in [part_hook, part_ddctl, part_time] + ([part_claude] if '--claude' in sys.argv else []):
+    for f in [part_hook, part_ddctl, part_job, part_time] + ([part_claude] if '--claude' in sys.argv else []):
         try: f()
         except Exception as x: check(f.__name__ + ' ran to its end', False, repr(x))
     print('RESULT: %d passed, %d failed' % (N['ok'], N['FAIL'])); return 1 if N['FAIL'] else 0

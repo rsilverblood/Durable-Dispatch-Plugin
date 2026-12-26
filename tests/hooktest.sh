@@ -9,7 +9,7 @@ DEFECTS="$(cat <<'DEFECTS_END'
 an edit saves the file first, and the hook is silent ~~ s/ keep "\$root"/ keeps "$root"/
 the hook changes no file of the project ~~ s/^out="/echo x >> "$root\/index.html"; out="/
 two edits of one request are one change ~~ s/--for "\$key"/--for "$key-$RANDOM"/
-an undo brings back the file as it was before the request ~~ s/^j="\$(cat)"/exit 0; j=""/
+an undo brings back the file as it was before the request ~~ s/j="\$(cat)"/exit 0; j=""/
 a new file in a new folder goes away with the undo ~~ s/while \[ -n "\$d" \] && \[ ! -d "\$d" \]; do/while false; do/
 a notebook is saved too ~~ s/ || value notebook_path//
 a text that looks like a file name does not count ~~ s/^value(){/value(){ j="${j\/\/\\\\\\"\/\\"}";/
@@ -29,7 +29,7 @@ each message is for the user and for Claude, as valid JSON ~~ s/"additionalConte
 every end of the hook has exit code 0 ~~ s/"\$m" "\$m"; exit 0; }/"$m" "$m"; exit 2; }/
 with no id of the request, the session counts ~~ s/key="\$sid"; //
 eight edits at the same moment make one change ~~ s/--for "\$key"/--for "$key-$$"/
-a text of 5 MB takes less than 3 seconds ~~ s/^j="\$(cat)"/j=""; while IFS= read -r -n 1 -d "" x; do j="$j"; done; j=""/
+a text of 5 MB takes less than 3 seconds ~~ s/j="\$(cat)"/j=""; while IFS= read -r -n 1 -d "" x; do j="$j"; done; j=""/
 the hook runs before Write, Edit and NotebookEdit, and a failure stops no edit ~~ @hooks.json s/Write|Edit|NotebookEdit/Write|Edit/
 nothing outside of the project and the records changed ~~ s/^out="/echo x > "$root\/..\/note.txt"; out="/
 DEFECTS_END

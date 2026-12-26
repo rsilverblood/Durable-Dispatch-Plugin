@@ -2,7 +2,7 @@
 
 Durable Dispatch keeps work on your computer safe when a Claude session stops early. A session can stop at a usage limit, a closed app, or a restart. With this plugin, the next session can see what was done, what is left, and how to continue.
 
-Plugin version 2.3.1, with the helper script ddctl 1.26.1. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
+Plugin version 2.3.2, with the helper script ddctl 1.26.2. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -56,7 +56,7 @@ A purge deletes only archived jobs and restore points older than 90 days (`auto_
 
 **When something has no undo.** Claude must tell you before the change: a protected file such as `.env`, a folder that is too large, installed packages, a change outside of the project folder, a sent message or a push. This is a rule for Claude, and Claude can miss a rule. The script says how many names it left out, and names the first 10.
 
-**Autosave (an extra, experimental).** The second plugin of this marketplace, `durable-dispatch-autosave`, saves each file by itself before Claude changes it with an edit tool. It works only in local sessions of Claude Code: the Code tab of the app, a terminal or an editor. Normal chats of the Claude app do not need it, and it does not help there. On Windows, it needs [Git for Windows](https://git-scm.com/downloads/win). Nobody tested it on Windows yet.
+**Autosave (an extra, experimental).** The second plugin of this marketplace, `durable-dispatch-autosave`, saves each file by itself before Claude changes it with an edit tool. It works only in local sessions of Claude Code: the Code tab of the app, a terminal or an editor. Normal chats of the Claude app do not need it, and it does not help there. On Windows, it needs [Git for Windows](https://git-scm.com/downloads/win). It is tested with invented files on Linux, Windows and macOS.
 
 **Which one fits**
 
@@ -211,12 +211,13 @@ The test suite is not part of the plugin, because many of its broken copies do h
 
 ```
 cd <the source repository>
-bash tests/simulate.sh all          # 2212 checks, in a new temporary folder that is removed at the end
+bash tests/simulate.sh all          # 2245 checks, in a new temporary folder that is removed at the end
 bash tests/probe.sh plugin/skills/durable-dispatch/scripts/ddctl   # 36 probes for old bugs: each must print "no"
-bash tests/mutate.sh all            # 2234 broken copies of ddctl. Run it as root, in a disposable workspace only
+bash tests/mutate.sh all            # 2270 broken copies of ddctl. Run it as root, in a disposable workspace only
 bash tests/coverage.sh              # for each check: is it proven able to fail, and by which standard
 bash tests/fuzz.sh all              # what ddctl does with about 7,100 damaged settings and records, about 1 hour
 bash tests/hooktest.sh              # the hook of the extra plugin, with the data that Claude Code sends
+python3 tests/autosave_os.py        # the hook, the undo and one job on this system: Linux, Windows with Git Bash, or macOS
 bash tests/selfcheck.sh             # the plugin agrees with itself: skills, README and ddctl
 bash tests/bench.sh 15              # benchmark: commands, their parts, and scaling, each with a 95% margin of error
 bash tests/bench.sh --ab OLD_DDCTL  # compare two versions, run in turn, so that the machine's drift cancels out
@@ -250,7 +251,7 @@ The numbers of the Windows computer are medians of 11 calls, those of the cloud 
 
 **The pin file.** Each project has an empty file `jobs/.pin` in its records. A command that reads the jobs holds this file open until it ends. In a connected folder of the Claude app, each file call under `jobs/` is then about 2 times faster. On one Windows computer with 27 jobs in one of 3 projects, `state` went from 697 to 363 ms, `index` of one project from 661 to 348 ms, `index` of all projects from 921 to 549 ms, and `usage` from 4427 to 2713 ms (median of 5 calls, 3 for `usage`, the two scripts in one folder). An open folder gives no such gain. Small commands such as `timer` do not open the file, because they get no gain. The benchmark in Claude's cloud workspace cannot show this gain: only a timing on your computer can.
 
-**How far the proof goes.** `coverage.sh` measures it. The phases of the suite have 2210 checks. For each of them, a broken copy names that check and makes it fail: this is the strict proof. A check that the suite runs more than one time counts each time, so the number of broken copies can be lower than the number of checks. No check has only the weak proof (a check with the weak proof fails when the script does nothing at all, which does not show that it measures what its name says). No check is without a proof. Each new check gets the strict proof. The count of `simulate.sh all` is 2 higher than the count of the phases: the 2 checks of the random runs are not in this proof.
+**How far the proof goes.** `coverage.sh` measures it. The phases of the suite have 2243 checks. For each of them, a broken copy names that check and makes it fail: this is the strict proof. A check that the suite runs more than one time counts each time, so the number of broken copies can be lower than the number of checks. No check has only the weak proof (a check with the weak proof fails when the script does nothing at all, which does not show that it measures what its name says). No check is without a proof. Each new check gets the strict proof. The count of `simulate.sh all` is 2 higher than the count of the phases: the 2 checks of the random runs are not in this proof.
 
 **Safety.** Many broken copies are built to do real harm, for example to delete a folder through a link, or to run text as a command. Two walls keep that harm inside the test:
 

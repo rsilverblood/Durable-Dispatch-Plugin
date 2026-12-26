@@ -12,7 +12,7 @@
 #   - numbers read from files are checked before use, so file text never runs as code.
 # The functions stand in the order in which commands need them (order.py). bash reads the file from the top, so the most frequent commands run and end
 # before bash reads the rest: see "early exit". selfcheck.sh proves that no command ends before a function that it can reach.
-DDCTL_VERSION=1.26.1
+DDCTL_VERSION=1.26.2
 set -u
 export LC_ALL=C
 unset CDPATH
@@ -82,12 +82,20 @@ canon_dir(){ (cd -- "$1" 2>/dev/null && pwd -P); }
 no_dir(){ # no_dir PATH: the message for a project folder that this shell does not see
   case "$1" in [A-Za-z]:*|*\\*) echo "project folder not found: $1. This is a Windows path. Give the path that this shell shows, such as \$HOME/mnt/<folder name>";;
     *) echo "project folder not found: $1. When it is not connected, ask the user to connect it (Add folder in the Claude desktop app)";; esac; }
-canon_set(){ CANON="$(cd -- "$1" 2>/dev/null && pwd -P)"; }
+# canon_set DIR -> CANON: the real path of a folder. It goes there and comes back in this shell, because a sub-shell costs 10 to 20 ms on Windows, and one save needs about ten of them.
+# When the folder of this shell itself is gone or not readable, it could not come back, so it uses a sub-shell
+IN_PLACE=0; if [ -n "${PWD:-}" ] && [ "$PWD" -ef . ] && cd -- "$PWD" 2>/dev/null; then IN_PLACE=1; fi
+canon_set(){ local o="$PWD"; CANON=""; [ "$1" != - ] || return 1
+  if [ "$IN_PLACE" = 0 ]; then CANON="$(cd -- "$1" 2>/dev/null && pwd -P)"; return; fi
+  cd -- "$1" 2>/dev/null || return 1; if cd -P . 2>/dev/null; then CANON="$PWD"; fi; cd -- "$o" 2>/dev/null || die "the folder of this shell went away: $o"; [ -n "$CANON" ]; }
 # rows FILE -> ROW: its lines. One read, no process start. A loop with "read" on the file itself moves the file position back after each line. In a connected
 # folder (measured on a Windows computer, a record of 570 lines) that takes 39 ms, read -d '' takes 18 ms, and mapfile 1.5 ms. Bash 3.2 (macOS) has no mapfile
 MF=0; NM=0; if type mapfile >/dev/null 2>&1; then MF=1; case "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" in [5-9].*|[1-9][0-9]*.*|4.[4-9]) NM=1;; esac; fi   # NM: mapfile knows -d (bash 4.4)
 rows(){ ROW=(); [ -f "$1" ] && [ -r "$1" ] || return 0
   if [ "$MF" = 1 ]; then mapfile -t ROW < "$1"; else local l; while IFS= read -r l || [ -n "$l" ]; do ROW[${#ROW[@]}]="$l"; done < "$1"; fi; }
+snap_rows(){ # snap_rows DIR: the lines "HASH  PATH" of a restore point in ROW. The sha256sum of Windows writes "HASH *PATH", and ddctl 1.26 kept that in a point of keep --all
+  local i=0 l; rows "$1/SNAPSHOT.txt"; [ "${ROW[0]:+${ROW[0]:64:2}}" = " *" ] || return 0
+  while [ "$i" -lt "${#ROW[@]}" ]; do l="${ROW[i]}"; [ "${l:64:2}" != " *" ] || ROW[i]="${l:0:64}  ${l:66}"; i=$((i+1)); done; }
 last_line(){ rows "$1"; LAST=""; [ "${#ROW[@]}" = 0 ] || LAST="${ROW[${#ROW[@]}-1]}"; }   # last_line FILE -> LAST: the last line, as tail -n 1 gives it ("" when there is no file)
 field_set(){ # field_set FILE "Name: " -> FIELD: the rest of the first line that starts with that text
   FIELD=""; rows "$1"; local l; for l in ${ROW[@]+"${ROW[@]}"}; do case "$l" in "$2"*) FIELD="${l:${#2}}"; return 0;; esac; done; }
@@ -104,10 +112,10 @@ lc_set(){ # lc_set TEXT: TEXT in small letters (A to Z only) in LCV. It starts n
 lc(){ lc_set "$1"; printf '%s' "$LCV"; }
 find_root(){
   local r="${DD_ROOT:-}"; if [ -z "$r" ]; then case "$0" in */*) r="${0%/*}/..";; *) r=./..;; esac; fi
-  r="$(canon_dir "$r")" || die "handoff root not found"
+  canon_set "$r" || die "handoff root not found"; r="$CANON"
   [ "$r" != "/" ] || die "refusing root /"
   [ "${r##*/}" = "Durable-Dispatch" ] || die "refusing: the root must be a folder named Durable-Dispatch, not $r. Run the copy of ddctl in Durable-Dispatch/bin. With no such copy yet, do the setup first (references/install.md)"
-  ROOT="$r"; ROOT_LC="$(lc "$r")"
+  ROOT="$r"; lc_set "$r"; ROOT_LC="$LCV"
 }
 need_marker(){ [ -f "$ROOT/.ddctl-root" ] || die "refusing: $ROOT has no .ddctl-root marker. Finish the setup: ddctl init-root \"$ROOT\""; }
 valid_pid(){ case "$1" in ''|*[[:cntrl:]]*|[!a-z0-9]*|*[!a-z0-9._-]*) die "bad project id: $1 (use a-z, 0-9, dot, dash)";; esac
@@ -991,7 +999,7 @@ case " $* " in *" --boot "*) BA=(); BF=""; while [ $# -gt 0 ]; do case "$1" in
 # early exit 1: bash reads no further for these commands
 case "$CMD" in log|timer|step|task|claim|progress|wait|checkpoint|ticket|route) run_cmd "$@"; exit;; esac
 case "$CMD" in help|-h|--help) cat <<'HELP'
-ddctl 1.26.1: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
+ddctl 1.26.2: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
 Exit codes: 0 done, 1 rejected, 2 refused or bad input, 3 wrong project folder, 4 held by
 another session, 5 conflict, 6 drift, 7 a time limit is reached (timer). While a lease is valid, only its holder can change the
 task or job: add --holder H (the name from "task start" or "claim") to the commands marked +H.
@@ -1035,6 +1043,7 @@ task or job: add --holder H (the name from "task start" or "claim") to the comma
   undo PROJECT_DIR [NAME] [--list] [--force] [+H]   put back the files of the last change: a restore point or a finished job. Run it again to go
          one change further back. LATER_EDIT (exit 5): a file changed again after that change, so ask the user before --force
   undo PROJECT_DIR [NAME] --show   what this undo would do to each file. It changes nothing
+  undo PROJECT_DIR --list   the last 10 changes, and the last 10 undos (UNDONE_POINT), each with the command that takes it back
          FOLDER_POINT (exit 5): the point is from keep --all. Show the user the list, then --force, and --new to move new files away too
   team PID need "WHAT"|N --known "WHERE" | --job JOB | --assumed "WHAT" | --ask +H | need none "WHY" +H | map (what waits for what, what can run at the same time)
   team PID start --asked "WORDS OF THE USER" [--minutes N | --hours N] [--chats N] [--judge go|ask "WHY"] [--verify true|false|auto] [--confirmed CODE] [--starts N] [--silence 3-10] +H
@@ -1138,7 +1147,7 @@ is_test_path(){ # is_test_path REL: 0 when the file looks like a test, or lies i
 }
 is_protected(){ # is_protected REL: 0 when a part of the path matches a name in the "protected" preference (a pattern with "/": the whole path)
   local pat c rest
-  if [ "$PROT_SET" = 0 ]; then PROT="$(lc "$(pref protected '.env* *.pem *.key *.p12 *.pfx *.jks *.keystore *.kdbx *.ppk *.ovpn id_rsa* id_dsa* id_ecdsa* id_ed25519* .netrc .npmrc .pypirc .git-credentials .htpasswd credentials credentials.json *.tfstate*')")"; PROT_SET=1; fi
+  if [ "$PROT_SET" = 0 ]; then sig_pref protected '.env* *.pem *.key *.p12 *.pfx *.jks *.keystore *.kdbx *.ppk *.ovpn id_rsa* id_dsa* id_ecdsa* id_ed25519* .netrc .npmrc .pypirc .git-credentials .htpasswd credentials credentials.json *.tfstate*'; lc_set "$PV"; PROT="$LCV"; PROT_SET=1; fi
   [ "$PROT" != none ] || return 1
   lc_set "$1"; rest="$LCV/"; set -f
   while [ -n "$rest" ]; do c="${rest%%/*}"; rest="${rest#*/}"
@@ -1564,8 +1573,9 @@ proj_marks(){ # proj_marks PROJECT_ROOT
   (cd -- "$1" && find . -maxdepth 1 -type f ! -name '.*' | sed 's|^\./||' | sort | head -n 3) | while IFS= read -r f; do echo "marker: $(h256 "$1/$f")  $f"; done
   (cd -- "$1" && find . -maxdepth 1 ! -name '.*' | sed 's|^\./||' | sort | head -n 12) | while IFS= read -r f; do echo "entry: $f"; done
 }
-marks_match(){ # marks_match PROJECT_MD PROJECT_ROOT: 0 when the content of a marker file matches
-  local line; while IFS= read -r line; do [ "$(hash_or_dash "$2/${line#*  }")" = "${line%%  *}" ] && return 0; done < <(sed -n 's/^marker: //p' "$1" | tail -n 12); return 1
+marks_match(){ # marks_match PROJECT_MD PROJECT_ROOT: 0 when the content of one of the last 12 marker files matches. The newest first, because that one matches most often
+  local i l n=0; rows "$1"; i="${#ROW[@]}"
+  while [ "$i" -gt 0 ] && [ "$n" -lt 12 ]; do i=$((i-1)); l="${ROW[i]}"; case "$l" in "marker: "*) ;; *) continue;; esac; n=$((n+1)); l="${l#marker: }"; hash_or_dash_set "$2/${l#*  }"; [ "$H" != "${l%%  *}" ] || return 0; done; return 1
 }
 cmd_init(){ # init PID PROJECT_ROOT
   [ $# -eq 2 ] || die "usage: ddctl init PID PROJECT_ROOT"
@@ -1590,8 +1600,8 @@ cmd_init(){ # init PID PROJECT_ROOT
 }
 cmd_identify(){ # identify PID PROJECT_ROOT [--rebind] -> 0 match, 3 mismatch
   valid_pid "$1"; local pd rc want="" got nt=0 nok=0 f l base hit="" last="" gc=" "
-  pd="$(PD "$1")"; [ -f "$pd/PROJECT.md" ] || die "unknown project $1"
-  rc="$(canon_dir "$2")" || { echo "MISMATCH root not found"; return 3; }
+  pd="$ROOT/projects/$1"; [ -f "$pd/PROJECT.md" ] || die "unknown project $1"
+  canon_set "$2" || { echo "MISMATCH root not found"; return 3; }; rc="$CANON"
   base="${rc##*/}"; rows "$pd/PROJECT.md"; for l in ${ROW[@]+"${ROW[@]}"}; do case "$l" in   # one read of the record, with no process start
     "root_name: $base") hit=1; last="$base";; "root_name: "*) last="${l#root_name: }";;
     "git_first_commit: none") ;; "git_first_commit: "*) want="${l#git_first_commit: }"; gc="$gc$want ";; esac; done
@@ -1805,8 +1815,16 @@ cmd_snapshot(){ # snapshot PID PROJECT_ROOT REL... -> prints snapshot name
 # keep saves the files of a small edit before the edit, with one call and no task. undo puts back the files of the last change
 # of a project folder: a restore point (keep or snapshot), or a finished job. UNDO.log of the project says what was undone, in
 # lines "EPOCH undo NAME SAVED" and "EPOCH redo NAME". ddctl only adds lines to it, and each undo goes one change further back.
-pid_of_dir(){ # pid_of_dir CANON_DIR [make]: the project id of a folder in PIDF, by the naming rule of SKILL.md. make: a new folder gets its records
-  local n i=1 id f w; lc_set "${1##*/}"; n="${LCV//[!a-z0-9]/-}"; while :; do case "$n" in *--*) n="${n//--/-}";; *) break;; esac; done; n="${n#-}"; n="${n:0:56}"; n="${n%-}"; [ -n "$n" ] || n=project
+pid_base(){ # pid_base CANON_DIR -> PIDB: the project id of a folder, by the naming rule of SKILL.md
+  lc_set "${1##*/}"; PIDB="${LCV//[!a-z0-9]/-}"; while :; do case "$PIDB" in *--*) PIDB="${PIDB//--/-}";; *) break;; esac; done; PIDB="${PIDB#-}"; PIDB="${PIDB:0:56}"; PIDB="${PIDB%-}"; [ -n "$PIDB" ] || PIDB=project; }
+same_request(){ # same_request CANON_DIR KEY: 0 when an edit of this request already saved a file of this same folder -> PIDF. Then the folder had its identity check a moment ago, and a second check costs more than the save
+  local i=1 id t x IFS=$'\n'; [ -n "$2" ] || return 1; pid_base "$1"
+  while [ "$i" -le 9 ]; do id="$PIDB"; [ "$i" -eq 1 ] || id="$PIDB-$i"; [ -f "$ROOT/projects/$id/PROJECT.md" ] || return 1
+    rows "$ROOT/projects/$id/AUTO"; t=$'\n'"${ROW[*]-}"$'\n'; case "$t" in *$'\n'"$2 "*) t="${t##*$'\n'"$2 "}"; t="${t%%$'\n'*}"; x="$ROOT/projects/$id/snapshots/$t/ROOT"
+      if [ -f "$x" ]; then t=""; read -r t < "$x" || :; [ "$t" != "$1" ] || { PIDF="$id"; return 0; }; fi;; esac; i=$((i+1)); done
+  return 1; }
+pid_of_dir(){ # pid_of_dir CANON_DIR [make]: the project id of a folder in PIDF. make: a new folder gets its records
+  local n i=1 id f w; pid_base "$1"; n="$PIDB"
   while [ "$i" -le 9 ]; do id="$n"; [ "$i" -eq 1 ] || id="$n-$i"; f="$ROOT/projects/$id/PROJECT.md"
     if [ ! -f "$f" ]; then [ "${2:-}" = make ] || return 1
       if ( cmd_init "$id" "$1" ) >/dev/null 2>&1; then PIDF="$id"; return 0; fi; [ -f "$f" ] || { cmd_init "$id" "$1" >/dev/null; exit 2; }; fi   # the file is there now: another process of this folder was faster (two edits at the same moment)
@@ -1843,7 +1861,7 @@ ran_files(){ # ran_files CANON_ROOT ROOT_AS_GIVEN FILE... -> RF ("path=hash path
   local rc="$1" in="$2" rel h; shift 2; RF=""
   for rel in "$@"; do case "$rel" in "$rc") rel=.;; "$rc"/*) rel="${rel#"$rc"/}";; "$in"/*) rel="${rel#"$in"/}";; ./?*) rel="${rel#./}";; esac; rel="${rel%/}"
     [ "$rel" = . ] || proj_ok "$rc" "$rel" || die "unsafe path: $rel. Nothing was recorded"
-    if [ -d "$rc/$rel" ]; then h="$(cd "$rc/$rel" && find . -type f ! -path '*/.git/*' -exec $H256 {} + 2>/dev/null | sort | $H256)"; elif [ -f "$rc/$rel" ]; then h256_set "$rc/$rel"; h="$H"; else h=missing; fi
+    if [ -d "$rc/$rel" ]; then h="$(cd "$rc/$rel" && find . -type f ! -path '*/.git/*' -exec $H256 {} + 2>/dev/null | sed 's/^\([0-9a-f]\{64\}\) \*/\1  /' | sort | $H256)"; elif [ -f "$rc/$rel" ]; then h256_set "$rc/$rel"; h="$H"; else h=missing; fi
     RF="$RF${RF:+ }${rel// /%20}=${h:0:12}"; done; RK="$(printf '%s' "$RF" | $H256)"; RK="${RK:0:12}"; }
 cmd_ran(){ # ran PID check "WHAT" PROJECT_ROOT FILE... | ran PID add "WHAT" PROJECT_ROOT FILE... --exit N [--note "RESULT"] | ran PID show [TEXT]   [--holder H]
   split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; valid_pid "${1:-}"; local pid="$1" act="${2:-show}" f ex="" note=- a=() what wk rc in t e w k h fs n o lt="" le="" ln="" lf="" x ch=""; f="$(PD "$pid")/RUNS.log"; [ -d "$(PD "$pid")" ] || die "unknown project $pid"
@@ -1891,11 +1909,12 @@ all_copy(){ # all_copy CANON_ROOT: a restore point with the files in KF, the fol
     if [ "$d" != "$last" ] && [ "${#b[@]}" -gt 0 ]; then l="$sd/files"; [ "$last" = . ] || l="$l/$last"; mkd "$l"; ( cd "$rc" && cp -p -- "${b[@]}" "$l/" 2>/dev/null ) || ( cd "$rc" && cp -- "${b[@]}" "$l/" ) || die "copy failed in $last"; b=(); fi
     last="$d"; b[${#b[@]}]="$f"; done
   list="$(cd "$sd/files" && $H256 -- "${KF[@]}")" && [ -n "$list" ] && [ "$list" = "$(cd "$rc" && $H256 -- "${KF[@]}")" ] || die "a copy is not the same as its file, maybe because a file changed during the save. Nothing counts as saved: run it again"
+  [ "${list:64:2}" != " *" ] || list="$(printf '%s\n' "$list" | sed 's/^\([0-9a-f]\{64\}\) \*/\1  /')"   # Windows
   printf '%s\n' "$list" | atomic_write "$sd/SNAPSHOT.txt" || die "write refused"; }
 # keep --for KEY: one restore point for all edits of one request. The hook of the autosave plugin calls it before each edit, also from more than one process
 # at the same time. The first save of a file counts, so the point has each file as it was before the request. AUTO has one line "KEY NAME" for each point.
 keep_for(){ # keep_for CANON_ROOT KEY FILE...
-  local rc="$1" key="$2" pd f l name="" new="" have=$'\n' sd rel n=0; shift 2; pd="$(PD "$PIDF")"; f="$pd/AUTO"; undo_read "$pd"
+  local rc="$1" key="$2" pd f l name="" new="" have=$'\n' sd rel n=0; shift 2; pd="$ROOT/projects/$PIDF"; f="$pd/AUTO"; undo_read "$pd"
   while :; do rows "$f"; for l in ${ROW[@]+"${ROW[@]}"}; do [ "${l%% *}" = "$key" ] || continue; case "$UNDONE" in *" ${l#* } "*) continue;; esac; name="${l#* }"; break; done   # after an undo, the same request gets a new point
     [ -z "$name" ] || break; [ "$new" != 2 ] || die "write refused: $f"; new=$((new + 1)); append_line "$f" "$key $(now)-$$"; done   # two tries: after a file with no line end (a stop), the first line is lost
   case "$name" in [0-9]*-*[0-9]) ;; *) false;; esac && case "$name" in *[!0-9-]*) false;; esac || die "the line of this request in $f is damaged"
@@ -1905,17 +1924,17 @@ keep_for(){ # keep_for CANON_ROOT KEY FILE...
     if [ -f "$rc/$rel" ]; then l="files/$rel"; mkd "$sd/${l%/*}"; copy_file "$rc/$rel" "$sd/$l" || die "copy failed: $rel"; h256_set "$sd/$l"; is_hex64 "$H" || die "copy failed: $rel"; append_line "$sd/SNAPSHOT.txt" "$H  $rel"
     else append_line "$sd/SNAPSHOT.txt" "-  $rel"; fi; done
   echo "KEPT_FOR $name new=$n project=$PIDF"; [ -n "$new" ] || return 0; many_points; }
-many_points(){ set -- "$(PD "$PIDF")"/snapshots/*/; [ $(($# % 100)) -ne 0 ] || echo "MANY_POINTS $#: run ddctl index $PIDF. It says if the records pass size_warn"; }
+many_points(){ set -- "$ROOT/projects/$PIDF"/snapshots/*/; [ $(($# % 100)) -ne 0 ] || echo "MANY_POINTS $#: run ddctl index $PIDF. It says if the records pass size_warn"; }
 cmd_keep(){ # keep PROJECT_ROOT FILE... [--note "TEXT"] | keep PROJECT_ROOT --all [FOLDER...] [--note "TEXT"]
   local note="" a=() l=() rc in all="" key="" p; HOLDER=""
   while [ $# -gt 0 ]; do case "$1" in --note) [ $# -ge 2 ] || die "--note needs a text"; note="$(flat "$2")"; shift 2;; --holder) [ $# -ge 2 ] || die "--holder needs a name"; valid_holder "$2"; HOLDER="$2"; shift 2;;
     --all) all=1; shift;; --for) [ $# -ge 2 ] || die "--for needs the id of a request"; valid_holder "$2"; key="$2"; shift 2;;
     --*) die "unknown option $1. Nothing was saved";; *) a[${#a[@]}]="$1"; shift;; esac; done
   [ $((${#a[@]} + ${#all})) -ge 2 ] && [ -z "$all" -o -z "$key" ] || die "usage: ddctl keep PROJECT_DIR FILE... [--note \"WHAT WILL CHANGE\"] [--holder H], or ddctl keep PROJECT_DIR --all [FOLDER...]"
-  set -- "${a[@]}"; in="${1%/}"; rc="$(canon_dir "$1")" || die "$(no_dir "$1")"; shift
+  set -- "${a[@]}"; in="${1%/}"; canon_set "$1" || die "$(no_dir "$1")"; rc="$CANON"; shift
   if [ -n "$all" ]; then keep_all "$rc" "$in" "$@"; else keep_files "$rc" "$in" "$@"; fi; l=(${KF[@]+"${KF[@]}"})
   [ "${#l[@]}" -ge 1 ] || die "no file was saved: each name is protected"
-  pid_of_dir "$rc" make || die "this folder has the name of 9 other projects: use ddctl init with an id of your own, and ddctl snapshot"
+  same_request "$rc" "$key" || pid_of_dir "$rc" make || die "this folder has the name of 9 other projects: use ddctl init with an id of your own, and ddctl snapshot"
   if [ -n "$key" ]; then SNAP_KIND="keep ${note:-saved before each edit}"; keep_for "$rc" "$key" "${l[@]}"; return 0; fi
   busy_load "$PIDF"; ! busy_hit - "${HOLDER:-*}" "${l[@]}" || busy_stop "keep"; team_gate "$PIDF" "${HOLDER:--}" "a change of the project" master
   if [ -n "$all" ]; then p="folders ${KP[*]}"; [ "$p" != "folders ." ] || p="the whole folder"; SNAP_KIND="keep $p${note:+: $note}"; all_copy "$rc"
@@ -1957,12 +1976,18 @@ undo_whole(){ # undo_whole DIR: stop at a record with a line that no file name c
   local l; rows "$1/SNAPSHOT.txt"; for l in ${ROW[@]+"${ROW[@]}"}; do [ "${#l}" -le 5000 ] || die "the record of this change is damaged: a line is too long. Nothing was changed"; done; }
 undo_scope(){ # undo_scope DIR CANON_ROOT: for a point of keep --all: UL (its lines "HASH ? PATH", only for the files that differ now), UN (files that are new since then), US (how many are the same)
   local l p i=0 have=$'\n' sh=() sp=() parts=(); [ "$UFOR" != "$1" ] || return 0; UFOR="$1"; UL=""; UN=(); US=0; rows "$1/SCOPE"; for l in ${ROW[@]+"${ROW[@]}"}; do [ -z "$l" ] || parts[${#parts[@]}]="$l"; done
-  rows "$1/SNAPSHOT.txt"; for l in ${ROW[@]+"${ROW[@]}"}; do [ -n "$l" ] || continue; p="${l#*  }"; have="$have$p"$'\n'; if [ -f "$2/$p" ] && [ ! -L "$2/$p" ]; then sh[${#sh[@]}]="${l%%  *}"; sp[${#sp[@]}]="$p"; else UL="$UL${l%%  *} ? $p"$'\n'; fi; done
-  [ "${#sp[@]}" -eq 0 ] || while IFS= read -r l; do p="${sp[i]:-}"; [ "${l#*  }" = "$p" ] || die "the hash check of $p failed. Nothing was changed"; if [ "${l%%  *}" = "${sh[i]}" ]; then US=$((US+1)); else UL="$UL${sh[i]} ? $p"$'\n'; fi; i=$((i+1)); done < <(cd "$2" && $H256 -- "${sp[@]}")
+  snap_rows "$1"; for l in ${ROW[@]+"${ROW[@]}"}; do [ -n "$l" ] || continue; p="${l#*  }"; have="$have$p"$'\n'; if [ -f "$2/$p" ] && [ ! -L "$2/$p" ]; then sh[${#sh[@]}]="${l%%  *}"; sp[${#sp[@]}]="$p"; else UL="$UL${l%%  *} ? $p"$'\n'; fi; done
+  [ "${#sp[@]}" -eq 0 ] || while IFS= read -r l; do p="${sp[i]:-}"; [ "${l:66}" = "$p" ] || die "the hash check of $p failed. Nothing was changed"; if [ "${l:0:64}" = "${sh[i]}" ]; then US=$((US+1)); else UL="$UL${sh[i]} ? $p"$'\n'; fi; i=$((i+1)); done < <(cd "$2" && $H256 -- "${sp[@]}")
   [ "$i" -eq "${#sp[@]}" ] || die "a file of the project cannot be read: ${sp[i]}. Nothing was changed"
   rows "$1/LEFT"; for l in ${ROW[@]+"${ROW[@]}"}; do have="$have$l"$'\n'; done; [ "${#parts[@]}" -gt 0 ] || die "the record of this point names no folder. Nothing was changed"
   scan_parts "$2" $((ALL_FILES * 10)) "${parts[@]}"; for p in ${SF[@]+"${SF[@]}"}; do case "$have" in *$'\n'"$p"$'\n'*) ;; *) UN[${#UN[@]}]="$p";; esac; done
   [ "${#UN[@]}" -le 1 ] || { p="$(printf '%s\n' "${UN[@]}" | sort)"; UN=(); while IFS= read -r l; do UN[${#UN[@]}]="$l"; done <<< "$p"; }; }
+undone_list(){ # undone_list PROJECT_DIR: a line for each of the last 10 undos that still count, with the command that takes it back. The caller read UNDONE
+  local i at w n s x k c=0 seen=" "; rows "$1/UNDO.log"; i="${#ROW[@]}"
+  while [ "$i" -gt 0 ] && [ "$c" -lt 10 ]; do i=$((i-1)); read -r at w n s x <<< "${ROW[i]}"; [ "$w" = undo ] && is_num "$at" || continue; case "$seen" in *" $n "*) continue;; esac; seen="$seen$n "
+    case "$UNDONE" in *" $n "*) ;; *) continue;; esac; [ -f "$1/snapshots/$s/SNAPSHOT.txt" ] || continue
+    k=job; case "${n#*-}" in *[!0-9]*) ;; *) k=snapshot; [ ! -f "$1/snapshots/$n/KIND" ] || read -r k x < "$1/snapshots/$n/KIND" || :;; esac; [ "$k" != saved ] || continue
+    c=$((c+1)); echo "UNDONE_POINT $n undone $(fmt_epoch "$at") $k $(undo_dir "$1" "$k" "$n" 2>/dev/null && undo_text "$k" "$UD") TO_TAKE_THIS_BACK ddctl undo PROJECT_DIR $s"; done; }
 cmd_undo(){ # undo PROJECT_ROOT [NAME] [--list] [--show] [--force] [--new] [--holder H]
   local x a=() list="" show="" tn="" say="" scope="" ns=0 skip=" " sl=() th=() i; for x in "$@"; do case "$x" in --list) list=1;; --show) show=1;; --new) tn=1;; *) a[${#a[@]}]="$x";; esac; done
   split_opts ${a[@]+"${a[@]}"}; set -- ${ARGS[@]+"${ARGS[@]}"}; case "${1:-} ${2:-}" in *--*) die "unknown option. Nothing was changed";; esac
@@ -1971,7 +1996,7 @@ cmd_undo(){ # undo PROJECT_ROOT [NAME] [--list] [--show] [--force] [--new] [--ho
   rc="$(canon_dir "$1")" || die "$(no_dir "$1")"; pid_of_dir "$rc" || die "there are no records for this folder, so there is nothing to undo"
   pd="$(PD "$PIDF")"; undo_points "$pd"
   if [ -n "$list" ]; then printf '%s' "$POINTS" | sort -rn | head -n 10 | while read -r et k n; do undo_dir "$pd" "$k" "$n"
-      echo "UNDO_POINT $n $(fmt_epoch "$et") $k files=$(undo_files "$k" "$UD" | wc -l | tr -d ' ') $(undo_text "$k" "$UD")"; done; return 0; fi
+      echo "UNDO_POINT $n $(fmt_epoch "$et") $k files=$(undo_files "$k" "$UD" | wc -l | tr -d ' ') $(undo_text "$k" "$UD")"; done; undone_list "$pd"; return 0; fi
   if [ -z "$name" ]; then [ -z "$OPENJOBS" ] || die "a job is not finished:$OPENJOBS. Finish it, or use ddctl recover or ddctl rollback first. Nothing was changed"
     while :; do t=0; name=""   # a point whose files are all as they were (nobody changed them after it) is no change: go on with the one before it
       while read -r et k n; do [ -n "$n" ] || continue; case "$skip" in *" $n "*) continue;; esac; if [ "$et" -ge "$t" ]; then t="$et"; kind="$k"; name="$n"; fi; done <<< "$POINTS"
@@ -2999,12 +3024,12 @@ cmd_restore(){ # restore PID SNAPSHOT PROJECT_ROOT
   valid_pid "$1"; printf '%s' "$2" | grep -Eq '^[0-9]+-[0-9]+$' || die "bad snapshot name"
   local sd rc line h rel nf=0; sd="$(PD "$1")/snapshots/$2"; [ -f "$sd/SNAPSHOT.txt" ] || die "no snapshot $2"; rc="$(canon_dir "$3")" || die "project root not found"; team_gate "$1" "" "restore (first end the team)" fix
   if [ "$(cat "$sd/ROOT" 2>/dev/null)" != "$rc" ]; then cmd_identify "$1" "$rc" >/dev/null || { cmd_identify "$1" "$rc"; exit 3; }; fi   # same path as the snapshot: no doubt
-  while IFS= read -r line; do h="${line%%  *}"; rel="${line#*  }"; proj_ok "$rc" "$rel" || die "unsafe path: $rel"; nf=$((nf+1))
+  snap_rows "$sd"; for line in ${ROW[@]+"${ROW[@]}"}; do h="${line%%  *}"; rel="${line#*  }"; proj_ok "$rc" "$rel" || die "unsafe path: $rel"; nf=$((nf+1))
     if [ "$h" = - ]; then if [ -e "$rc/$rel" ]; then mkd "$(dirname "$sd/removed/$rel")"
         mv -- "$rc/$rel" "$sd/removed/$rel" || die "move failed: $rel. Deletes may be blocked in the project folder: request delete permission for it, then run the restore again"
         [ ! -e "$rc/$rel" ] || die "restore check failed: $rel still exists"; fi
     else mkdir -p -- "$(dirname "$rc/$rel")"; copy_file "$sd/files/$rel" "$rc/$rel"; [ "$(h256 "$rc/$rel")" = "$h" ] || die "restore check failed: $rel"; fi
-  done < "$sd/SNAPSHOT.txt"
+  done
   echo "RESTORED $2"; auto_event RESTORED project="$1" files="$nf"; result_due ROLLBACK
 }
 link_name(){ case "$1" in 1) echo messages;; 2) echo read;; 3) echo propose;; *) echo none;; esac; }

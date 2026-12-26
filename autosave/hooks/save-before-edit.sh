@@ -15,14 +15,15 @@ value(){ # value KEY -> V: the text of the first "KEY":"..." in the hook data. Q
   if ! [[ $r =~ $re ]]; then [ "${#j}" -gt 4000 ] || return 1; r="$(printf '%s\n' "$j" | grep -o -E -- "$re" | head -n 1)"; [[ $r =~ $re ]] || return 1; fi; V="${BASH_REMATCH[1]}"   # a long text comes before the name: grep finds it fast
   V="${V//\\\\/$'\001'}"; V="${V//\\\"/\"}"; V="${V//\\\//\/}"; case "$V" in *\\*) V=""; return 1;; esac; V="${V//$'\001'/\\}"; }   # a control character in a name: no name for us
 slash(){ case "$V" in [A-Za-z]:\\*|\\\\*) V="${V//\\//}";; esac; }   # C:\a\b -> C:/a/b, which Git Bash can open
-j="$(cat)"; sid=none; ! value session_id || sid="$V"
+real(){ REAL=""; if cd -- "$1" 2>/dev/null && cd -P . 2>/dev/null; then REAL="$PWD"; cd -- "$here" 2>/dev/null || :; fi; [ -n "$REAL" ]; }   # real DIR -> REAL: its real path, with no sub-shell, because each one costs 10 to 20 ms on Windows
+here="$PWD"; j="$(cat)"; sid=none; ! value session_id || sid="$V"
 value file_path || value notebook_path || say "the name of a file could not be read, so this file was not saved before the change, and an undo cannot bring it back."
 slash; f="$V"; key="$sid"; ! value prompt_id || key="$V"; key="${key//[!A-Za-z0-9._-]/}"; key="${key:0:64}"
 dd="${DURABLE_DISPATCH_DIR:-${HOME:-}/Durable-Dispatch}"; V="$dd"; slash; dd="$V"
 [ -f "$dd/bin/ddctl" ] && [ -f "$dd/.ddctl-root" ] || once setup "there is no folder Durable-Dispatch with its script in your user folder, so no file is saved before a change. Do the setup first: /ddsetup of the plugin durable-dispatch."
-V="${CLAUDE_PROJECT_DIR:-}"; [ -n "$V" ] || value cwd || :; slash; root="$(cd -- "$V" 2>/dev/null && pwd -P)"; [ -n "$root" ] || say "$f was not saved before this change, because the project folder was not found. An undo cannot bring it back."
-d="${f%/*}"; rest="${f##*/}"; while [ -n "$d" ] && [ ! -d "$d" ]; do rest="${d##*/}/$rest"; case "$d" in */*) d="${d%/*}";; *) d="";; esac; done; f="$(cd -- "${d:-/}" 2>/dev/null && pwd -P)/$rest"
-home="$(cd -- "${HOME:-/}" 2>/dev/null && pwd -P)"; case "$f" in "$home"/.claude/*) exit 0;; */Durable-Dispatch/*) case "$f" in "$(cd -- "$dd" && pwd -P)"/*) exit 0;; esac;; esac   # the files of Claude Code itself, and the records
+V="${CLAUDE_PROJECT_DIR:-}"; [ -n "$V" ] || value cwd || :; slash; [ -n "$V" ] && real "$V" || say "$f was not saved before this change, because the project folder was not found. An undo cannot bring it back."; root="$REAL"
+d="${f%/*}"; rest="${f##*/}"; while [ -n "$d" ] && [ ! -d "$d" ]; do rest="${d##*/}/$rest"; case "$d" in */*) d="${d%/*}";; *) d="";; esac; done; real "${d:-/}" || :; f="$REAL/$rest"
+real "${HOME:-/}" || :; home="$REAL"; case "$f" in "$home"/.claude/*) exit 0;; */Durable-Dispatch/*) real "$dd" || :; case "$f" in "$REAL"/*) exit 0;; esac;; esac   # the files of Claude Code itself, and the records
 [ "$root" != "$home" ] && [ "${#root}" -gt 3 ] || once home "this session runs in your user folder or on a whole drive, so no file is saved before a change. Start it in the folder of one project."
 case "${OSTYPE:-}" in msys*|cygwin*|darwin*) shopt -s nocasematch;; esac   # these systems see no difference between A and a in a name
 case "$f" in "$root"/*) rel="${f:$((${#root} + 1))}";; *) once outside "files outside of the project folder are not saved before a change, so an undo cannot bring them back. This is the first one: $f";; esac; shopt -u nocasematch

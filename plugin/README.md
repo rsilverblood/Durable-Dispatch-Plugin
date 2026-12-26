@@ -6,7 +6,7 @@ Claude can change many files in one step, and sometimes you see only the next da
 
 A larger task can also stop at any time: a usage limit is reached, the app closes, or you go on in a new chat. Durable Dispatch writes down each step on your computer, so the next chat knows what is done, what failed and what comes next.
 
-Version 2.3.1. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
+Version 2.3.2. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -113,7 +113,7 @@ In Claude Code (2.1.275 or later), this line installs the plugin:
 /plugin install durable-dispatch --marketplace rsilverblood/Durable-Dispatch-Plugin
 ```
 
-**Extra for Claude Code: autosave (experimental).** The marketplace has a second plugin, **Durable Dispatch Autosave**. It saves each file by itself before Claude changes it with an edit tool, so the undo also works when Claude forgets to save. It works only in local sessions of Claude Code (the Code tab, a terminal, an editor). Normal chats of the Claude app do not need it, and it does not help there. Nobody tested it on Windows yet, where it needs [Git for Windows](https://git-scm.com/downloads/win). Set up Durable Dispatch first, then read its [README](https://github.com/rsilverblood/Durable-Dispatch-Plugin/blob/main/autosave/README.md).
+**Extra for Claude Code: autosave (experimental).** The marketplace has a second plugin, **Durable Dispatch Autosave**. It saves each file by itself before Claude changes it with an edit tool, so the undo also works when Claude forgets to save. It works only in local sessions of Claude Code (the Code tab, a terminal, an editor). Normal chats of the Claude app do not need it, and it does not help there. On Windows it needs [Git for Windows](https://git-scm.com/downloads/win). It is tested with invented files on Linux, Windows and macOS. Set up Durable Dispatch first, then read its [README](https://github.com/rsilverblood/Durable-Dispatch-Plugin/blob/main/autosave/README.md).
 
 ```
 /plugin install durable-dispatch-autosave --marketplace rsilverblood/Durable-Dispatch-Plugin

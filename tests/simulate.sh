@@ -2756,7 +2756,7 @@ phase21(){
   local A=20261124-1000-a B=20261124-1100-b out pd n s
   ed(){ printf '%s\n' "$2" > "$PROJ/$1"; touch -d "@$3" "$PROJ/$1"; }   # ed FILE TEXT EPOCH: an edit at that time
   k(){ DD_NOW="$1" c keep "$PROJ" "${@:2}"; }                            # k EPOCH FILE...
-  names(){ c undo "$PROJ" --list | cut -d' ' -f2; }
+  names(){ c undo "$PROJ" --list | sed -n 's/^UNDO_POINT \([^ ]*\) .*/\1/p'; }   # the changes, and not the undos (UNDONE_POINT, since 1.26.2)
   reset_world; pd="$ROOT/projects/app"; export DD_NOW=$((T0+100))
   echo " part 1: keep"
   out="$(c keep "$PROJ" src/parser.py "docs/legacy notes.md" new.txt --note "strip the input")"
@@ -2800,7 +2800,7 @@ phase21(){
   n="$(tree_hash)"; out="$(c undo "$PROJ" 2>&1)"; eq "with nothing left, undo stops and says so" "$? $(printf '%s' "$out" | grep -c 'no change left to undo')" "2 1"
   s="$(sed -n '$s/.* //p' "$pd/UNDO.log")"; c undo "$PROJ" "$s" >/dev/null 2>&1
   eq "an undo can be taken back" "$(cat "$PROJ/src/parser.py" "$PROJ/new.txt" 2>/dev/null | tr '\n' '|')" "first edit|made by the edit|"
-  eq "a change that came back can be undone again" "$(c undo "$PROJ" --list | grep -c 'strip the input')" 1
+  eq "a change that came back can be undone again" "$(c undo "$PROJ" --list | grep -c '^UNDO_POINT .*strip the input')" 1
   eq "the files that undo saved first are not a change of their own" "$(names | wc -l | tr -d ' ')" 1
   has "the log of the project names the undo" "$(cat "$pd/LOG.md")" "UNDO keep"
   has "the undo is in the record of results" "$(cat "$ROOT/real-world-results/AUTO.log")" "RESTORED ddctl="
@@ -3441,6 +3441,9 @@ phase26(){
   world(){ reset_world; P="$HOMEX/code/site"; pd="$ROOT/projects/site"; export DD_NOW=$((T0+5000)); mkdir -p "$P/src/deep" "$P/pics" "$P/node_modules/x" "$P/.git"
     printf 'a\nb\nc\n' > "$P/src/a.txt"; printf 'one\n' > "$P/src/deep/it's a b.txt"; printf '\303\244\n' > "$P/pics/$(printf 'b\303\244r').txt"; printf '#!/bin/sh\n' > "$P/run.sh"; chmod 755 "$P/run.sh"
     printf 'home\n' > "$P/index.html"; echo KEY > "$P/.env"; echo p > "$P/node_modules/x/i.js"; echo g > "$P/.git/HEAD"; ln -s index.html "$P/link.html"; }
+  local W="$SIM/winbin" G="$SIM/gitbin" S0 HP GP w; HP="$(command -v sha256sum)"; GP="$(command -v git)"
+  worldb(){ world; mkdir -p "$W" "$G"; : > "$SIM/calls"; printf '#!/bin/sh\necho h >> "%s"\nexec "%s" -b "$@"\n' "$SIM/calls" "$HP" > "$W/sha256sum"; printf '#!/bin/sh\necho g >> "%s"\nexec "%s" "$@"\n' "$SIM/calls" "$GP" > "$G/git"; chmod 755 "$W/sha256sum" "$G/git"; }   # each new world deletes the stand-ins of the one before
+  calls(){ grep -c "$1" "$SIM/calls" || :; }
   echo " part 1: keep --all"
   sec
   world; t="$(th)"; out="$(k $((T0+100)) --all --note "run the generator")"; s="$(printf '%s\n' "$out" | sed -n 's/^KEPT \([^ ]*\) .*/\1/p')"
@@ -3517,7 +3520,40 @@ phase26(){
   echo 'bad ../../x' >> "$pd/AUTO"; out="$(k $((T0+300)) index.html --for bad)"; eq "a damaged line of a request is refused" "$? $(printf '%s' "$out" | grep -c 'is damaged')" "2 1"; out="$(k $((T0+300)) index.html --for ../x)"; eq "an id with other characters is refused" "$?" 2
   world; c init site "$P" >/dev/null; printf 'half a li' > "$pd/AUTO"; has "a list of requests that a stop cut off does no harm" "$(k $((T0+100)) index.html --for r1)" "new=1 project=site"
   world; c init site "$P" >/dev/null; for n in $(seq 99); do mkdir "$pd/snapshots/$((T0-n))-1"; done; has "at the 100th point, the hook hears of the size" "$(k $((T0+100)) index.html --for r1)" "MANY_POINTS 100: run ddctl index site"; k $((T0+200)) --all src >/dev/null
-  unset DD_NOW; eq "nothing outside the root and project changed in phase 26" "$(rm -rf "$HOMEX/code/site"; outside_hash)" "$OUT0"
+  echo " part 9: the hash program of Windows writes HASH *NAME (ddctl 1.26.2)"
+  sec
+  worldb; case "$(PATH="$W:$PATH" sha256sum "$P/index.html")" in *" *"*) ;; *) bad "the stand-in does not write the form of Windows";; esac   # no check of ddctl, so it counts only when it fails
+  worldb; echo star > "$P/*a b.txt"; t="$(th)"; out="$(PATH="$W:$PATH" k $((T0+100)) --all)"; has "keep --all saves with this program" "$out" "files=6 project=site"; S0="$pd/snapshots/$(printf '%s\n' "$out" | sed -n 's/^KEPT \([^ ]*\) .*/\1/p')"
+  eq "the record has the same form as on the other systems" "$(LC_ALL=C sort "$S0/SNAPSHOT.txt")" "$(cd "$P" && find . -type f ! -path './.git/*' ! -path './node_modules/*' ! -name .env | sed 's|^\./||' | while IFS= read -r f; do printf '%s  %s\n' "$(sha256sum < "$f" | cut -c1-64)" "$f"; done | LC_ALL=C sort)"
+  [ "$(calls h)" -gt 1 ] || bad "ddctl did not use the stand-in"; ed src/a.txt x $((T0+110)); rm "$P/src/deep/it's a b.txt"; ed "*a b.txt" y $((T0+110)); ed new.txt n $((T0+110)); : > "$SIM/calls"; out="$(PATH="$W:$PATH" u)"; eq "the undo with this program asks, and it names the changed files" "$? $(printf '%s\n' "$out" | grep -E '^(CHANGES|COMES_BACK|SAME|NEW_FILES)' | cut -d: -f1 | LC_ALL=C sort | tr '\n' '|')" "5 CHANGES *a b.txt|CHANGES src/a.txt|COMES_BACK src/deep/it's a b.txt|NEW_FILES 1, made since then. The undo leaves them, and with --new it moves them away|SAME 3 files are already as they were|"
+  eq "files that did not change get one hash run for all of them" "$(( $(calls h) < 10 ))" 1
+  PATH="$W:$PATH" u --force --new >/dev/null; eq "after the yes, the folder is as before" "$(th)" "$t"
+  for n in "$W:" ""; do worldb; w="another program"; [ -z "$n" ] || w="the program of Windows"; echo star > "$P/*a b.txt"; t="$(th)"; k $((T0+100)) --all >/dev/null; for f in "$pd"/snapshots/*/SNAPSHOT.txt; do sed -i 's/^\([0-9a-f]\{64\}\)  /\1 */' "$f"; done; s="$(ls "$pd/snapshots")"; ed src/a.txt x $((T0+110)); ed "*a b.txt" y $((T0+110)); has "a point that ddctl 1.26.1 made on Windows gives its list ($w)" "$(PATH="$n$PATH" u --show)" "CHANGES src/a.txt: 1 lines go, 3 lines come back"
+    PATH="$n$PATH" u --force >/dev/null; eq "and its undo brings the files back ($w)" "$(th)" "$t"; ed src/a.txt z $((T0+120)); PATH="$n$PATH" c restore site "$s" "$P" >/dev/null 2>&1; eq "and restore too ($w)" "$? $(th)" "0 $t"; done
+  worldb; c init site "$P" >/dev/null; c ran site add "make all" "$P" src --exit 0 --holder d >/dev/null; has "a run that one program recorded counts with the other" "$(PATH="$W:$PATH" c ran site check "make all" "$P" src --holder d 2>&1)" "Do not run it again: nothing changed"
+  echo " part 10: one identity check for each request, and a folder check with no sub-shell"
+  sec
+  worldb; PATH="$G:$PATH" k $((T0+100)) index.html --for r1 >/dev/null; n="$(calls g)"; PATH="$G:$PATH" k $((T0+110)) src/a.txt --for r1 >/dev/null; eq "the second edit of a request needs no new identity check" "$(( n > 0 )) $(( $(calls g) - n ))" "1 0"
+  n="$(calls g)"; PATH="$G:$PATH" k $((T0+120)) src/a.txt --for r2 >/dev/null; eq "the first edit of the next request has one" "$(( $(calls g) > n ))" 1; eq "all saves are in one project" "$(ls -d "$ROOT"/projects/site* | wc -l | tr -d ' ') $(ls "$pd/snapshots" | wc -l | tr -d ' ')" "1 2"
+  world; mkdir -p "$HOMEX/code/two/site"; echo other > "$HOMEX/code/two/site/z.txt"; k $((T0+100)) index.html --for r1 >/dev/null; DD_NOW=$((T0+110)) c keep "$HOMEX/code/two/site" z.txt --for r1 >/dev/null; DD_NOW=$((T0+120)) c keep "$HOMEX/code/two/site" new.txt --for r1 >/dev/null; k $((T0+130)) src/a.txt --for r1 >/dev/null
+  eq "another folder with the same name in the same request gets records of its own" "$(ls -d "$ROOT"/projects/site* | wc -l | tr -d ' ') $(grep -c . "$ROOT/projects/site/AUTO") $(grep -c . "$ROOT/projects/site-2/AUTO") $(cat "$ROOT"/projects/site/snapshots/*/SNAPSHOT.txt | wc -l | tr -d ' ') $(cat "$ROOT"/projects/site-2/snapshots/*/SNAPSHOT.txt | wc -l | tr -d ' ')" "2 1 1 2 2"; rm -rf "$HOMEX/code/two"
+  world; k $((T0+100)) index.html --for r1 >/dev/null; echo "r1 ../../../x" >> "$pd/AUTO"; k $((T0+110)) src/a.txt --for r1 >/dev/null; eq "a damaged name in the list of requests does no harm, and the first point stays in use" "$(ls "$pd/snapshots" | wc -l | tr -d ' ') $(cat "$pd"/snapshots/*/SNAPSHOT.txt | wc -l | tr -d ' ')" "1 2"
+  world; out="$(cd "$P/src" && c keep .. a.txt "../index.html" 2>&1; c keep "$P" index.html >/dev/null 2>&1; cd "$P/src" && c keep .. index.html src/a.txt 2>&1)"; has "a project folder given as .. works, and the shell stays in its folder" "$out" "files=2 project=site"
+  world; mkdir "$HOMEX/gone"; out="$(cd "$HOMEX/gone" && rmdir "$HOMEX/gone" && c keep "$P" index.html 2>&1)"; has "ddctl works also when the folder of the shell is gone" "$out" "files=1 project=site"
+  world; out="$(cd "$P" && c keep - a.txt 2>&1)"; eq "the name - is no project folder" "$? $(printf '%s' "$out" | grep -c 'project folder not found: -')" "2 1"
+  world; c init site "$P" >/dev/null; echo new > "$P/run.sh"; eq "one marker file that is as it was is enough, also when a newer one changed" "$(c identify site "$P")" "MATCH $P"; for n in $(seq 12); do echo "marker: $(printf '0%.0s' $(seq 64))  index.html"; done >> "$pd/PROJECT.md"; eq "only the last 12 markers count" "$(c identify site "$P")" "MATCH $P (by file names)"
+  world; ln -s "$P" "$HOMEX/code/link"; out="$(cd "$HOMEX/code/link/src" && c keep "$HOMEX/code/link" src/a.txt 2>&1)"; has "a folder given through a link is its real folder" "$out" "files=1 project=site"; eq "the record names the real folder" "$(cat "$pd"/snapshots/*/ROOT)" "$(cd "$P" && pwd -P)"; rm "$HOMEX/code/link"
+  echo " part 11: the list shows the undos, and how to take them back"
+  sec
+  world; k $((T0+100)) index.html --note "a new title" >/dev/null; ed index.html v2 $((T0+110)); k $((T0+200)) src/a.txt --note "other text" >/dev/null; ed src/a.txt v3 $((T0+210)); lacks "with no undo, the list has only changes" "$(u --list)" UNDONE_POINT
+  out="$(DD_NOW=$((T0+300)) c undo "$P")"; s="$(printf '%s\n' "$out" | sed -n 's/^TO_TAKE_THIS_BACK //p')"; eq "after an undo, the list names it with its command" "$(u --list | grep -c '^UNDO_POINT') $(u --list | sed -n 's/^UNDONE_POINT [^ ]* //p')" "1 undone $(date -u -d "@$((T0+300))" +%Y-%m-%dT%H:%MZ) keep other text TO_TAKE_THIS_BACK $s"
+  DD_NOW=$((T0+400)) c undo "$P" >/dev/null; eq "two undos: the newest first" "$(u --list | sed -n 's/^UNDONE_POINT .* keep \(.*\) TO_TAKE.*/\1/p' | tr '\n' '|')" "a new title|other text|"
+  s="$(u --list | sed -n 's/^UNDONE_POINT .*other text TO_TAKE_THIS_BACK ddctl undo PROJECT_DIR //p')"; u "$s" >/dev/null; eq "the command of the list works, and then this line is gone" "$(cat "$P/src/a.txt") $(u --list | grep -c '^UNDONE_POINT') $(u --list | grep -c '^UNDO_POINT')" "v3 1 1"
+  u >/dev/null; eq "undone again, it is there one time, with a new command" "$(u --list | grep -c 'other text TO_TAKE') $(u --list | grep -c -- "$s\$")" "1 0"
+  s="$(u --list | sed -n 's/^UNDONE_POINT .*other text TO_TAKE_THIS_BACK ddctl undo PROJECT_DIR //p')"; rm -r "$pd/snapshots/$s"; lacks "with its saved files gone, the list promises nothing" "$(u --list)" "other text"
+  world; k $((T0+100)) index.html >/dev/null; for n in $(seq 12); do ed index.html "v$n" $((T0+100*n+10)); k $((T0+100*n+20)) index.html --note "n$n" >/dev/null; done; ed index.html last $((T0+1500)); for n in $(seq 12); do u >/dev/null; done; eq "the list has at most 10 undos" "$(u --list | grep -c '^UNDONE_POINT')" 10
+  reset_world; P="$PROJ"; pd="$ROOT/projects/app"; export DD_NOW=$((T0+100)); job5 "$A" "MODIFY src/parser.py v2"; c apply app "$A" "$PROJ" --holder d >/dev/null; c finish app "$A" 0 APPLIED "ok" --holder d >/dev/null; u >/dev/null; out="$(u --list)"; has "an undone job is in the list too, with its goal" "$out" "UNDONE_POINT $A undone $(date -u -d "@$((T0+100))" +%Y-%m-%dT%H:%MZ) job $(sed -n 's/^Goal: //p' "$pd/jobs/$A/TICKET.md") TO_TAKE"; s="$(printf '%s\n' "$out" | sed -n 's/.*PROJECT_DIR //p')"; printf 'broken\n\n5 undo\nx undo %s %s\n' "$A" "$s" >> "$pd/UNDO.log"; eq "damaged lines do no harm" "$(u --list 2>&1)" "$out"
+  world; k $((T0+100)) --all >/dev/null; unset DD_NOW; eq "nothing outside the root and project changed in phase 26" "$(rm -rf "$HOMEX/code/site"; outside_hash)" "$OUT0"
 }
 case "${1:-all}" in
   phase1) phase1;; phase2) phase2;; phase3) phase3;; phase4) phase4;; phase5) phase5;; phase6) phase6;; phase7) phase7;; phase8) phase8;; phase9) phase9;; phase10) phase10;; phase11) phase11;; phase12) phase12;; phase13) phase13;; phase14) phase14;; phase15) phase15;; phase16) phase16;; phase17) phase17;; phase18) phase18;; phase19) phase19;; phase20) phase20;; phase21) phase21;; phase22) phase22;; phase23) phase23;; phase24) phase24;; phase25) phase25;; phase26) phase26;; random) random_sim "${2:-100}";; random-bridge) random_bridge "${2:-50}";;

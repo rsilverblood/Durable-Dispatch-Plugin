@@ -1,8 +1,8 @@
 # Durable Dispatch Autosave
 
-Version 2.3.1. An extra for the plugin [Durable Dispatch](https://github.com/rsilverblood/Durable-Dispatch-Plugin). It is a hook: a small script that Claude Code runs before each edit. It saves the file first, so that "Undo the last change" can bring it back, also when Claude forgot to save it.
+Version 2.3.2. An extra for the plugin [Durable Dispatch](https://github.com/rsilverblood/Durable-Dispatch-Plugin). It is a hook: a small script that Claude Code runs before each edit. It saves the file first, so that "Undo the last change" can bring it back, also when Claude forgot to save it.
 
-> **Experimental.** The tests use invented files on Linux. Nobody tested it on Windows or macOS yet. No warranty: see `NOTICE.md`.
+> **Experimental.** The tests use invented files on Linux, Windows and macOS (test machines of GitHub, with the real Claude Code). No person uses it for daily work yet, as far as the author knows. No warranty: see `NOTICE.md`.
 
 ## Do you need it?
 
@@ -35,7 +35,7 @@ In Claude Code: `/plugin install durable-dispatch-autosave --marketplace rsilver
 - It makes no copy of protected files such as `.env` (a setting of Durable Dispatch). It says so each time.
 - It does not look if another chat works on the same file. Only Durable Dispatch itself does that.
 - It saves nothing outside of the project folder of the session, and nothing when the session runs in your user folder itself.
-- Each edit takes about 0.05 seconds longer (median on Linux). On Windows it can be more, and we did not measure it.
+- Each edit takes longer. On Windows, it is about 0.3 seconds for the first edit of a request and 0.2 for each further one. On macOS, it is 0.1 and 0.05, and on Linux 0.05 and 0.03 (medians on test machines). Your computer can be slower.
 - It cannot see who wrote a line. When you change a file by hand in the first hour after an edit of Claude, an undo takes back your lines too, without a question. The undo saves the file as it is first, so you can take the undo back.
 
 The idea to save a file before each edit comes from the plugin [checkpoint](https://github.com/Manavarya09/checkpoint) (MIT). The code is our own.

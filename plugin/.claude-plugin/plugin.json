@@ -1,7 +1,7 @@
 {
   "name": "durable-dispatch",
   "displayName": "Durable Dispatch",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "Experimental. Undo for the files that Claude changes, also in a new chat and with no git. Long work continues after a stop: each step is written down, so that a new chat or an hourly check can go on. Each file transfer is checked by its hash.",
   "author": {
     "name": "rsilverblood"

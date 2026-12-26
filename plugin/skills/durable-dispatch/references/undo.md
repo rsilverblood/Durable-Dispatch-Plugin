@@ -19,7 +19,7 @@ Such a command counts as a small edit, also when it changes more than 5 files. E
 
 ## What an undo would do
 
-`ddctl undo "<project folder>" --show` changes nothing. It reads the last change, or a named one (`--list` gives the names). Give the user its result as a short table. The lines:
+`ddctl undo "<project folder>" --show` changes nothing. It reads the last change, or a named one (`--list` gives the names. Its lines `UNDONE_POINT` are the undos that count now, each with the command that takes it back). Give the user its result as a short table. The lines:
 
 | Line | What the undo does |
 |---|---|
@@ -39,7 +39,7 @@ Such a command counts as a small edit, also when it changes more than 5 files. E
 
 No second question when the words of the user answer it already for the same list, for example "Undo it again, but leave the new files".
 
-In both cases, ddctl first saves the files as they are now. The line `TO_TAKE_THIS_BACK` gives the command that takes this undo back. After that, the change is the last change again.
+In both cases, ddctl first saves the files as they are now. The line `TO_TAKE_THIS_BACK` gives the command that takes this undo back, and in a later chat `--list` shows it again. After that, the change is the last change again.
 
 ## When something has no undo
 

@@ -2,13 +2,22 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.3.2 (2026-12-27, ddctl 1.26.2): the undo of a whole folder with Git Bash on Windows, a faster autosave
+
+- **Corrected:** with Git Bash on Windows (local sessions of Claude Code), `ddctl keep --all` saved a folder, but its undo refused with "the saved copy is missing or damaged" and changed nothing. The saved copies were good. The reason: the hash program of Git Bash writes one character differently. The undo works now, also for a folder that version 2.3.0 or 2.3.1 saved. Normal chats of the Claude app do not use Git Bash, so they did not have this fault.
+- **Autosave starts far fewer programs for each edit.** On Windows each start is slow. The first edit of a request took 0.63 seconds longer, and now 0.26. Each further edit took 0.57 seconds longer, and now 0.17. These are medians on two test machines of GitHub, and the second machine was a little faster by itself. On Linux, a further edit took 0.04 seconds, and now 0.02.
+- **`ddctl undo --list` shows the undos too,** each one with the command that takes it back. Before, only a file in the records had this command.
+- **New: a test on real Windows and macOS machines.** It runs on machines of GitHub, only when the owner of this repository starts it (`.github/workflows/autosave-test.yml`, `tests/autosave_os.py`). It tests the hook in the real Claude Code, the undo and one job. It found the fault above, and with this version all its checks pass on both systems.
+- The entry for 2.3.1 named three undos in the AI test. Right is: two undos, and the test took both back.
+- The guide says that each check of the test suite has a broken copy of its own. One check did not have it since 2.2.2. It has one now.
+
 ## 2.3.1 (2026-12-27, ddctl 1.26.1): the short way for a small edit, also with the default settings
 
 - **Corrected:** with the default setting `linked_apply: ask`, a normal chat took the long way for each small edit. It read about 22 KB of texts and made a task in the records, although the README promised one short call. Now Claude asks one question ("Change these files now?"), and takes the short way after your yes: about 5 KB of text, one call, and the same undo.
 - The question comes in the same dialog as the priorities, so that you click one time.
 - When you want only a proposal, when nobody can answer, or with `linked_apply: never`, the full records stay as they were.
 - In the script, only the help text of the setting `route` changed.
-- Autosave: its README gives the measured time for an edit, and says what an undo does with your own lines. The hook did not change. Two AI helpers tested it in the real Claude Code on Linux: one normal piece of work with three undos, and 13 special cases. They found no fault.
+- Autosave: its README gives the measured time for an edit, and says what an undo does with your own lines. The hook did not change. Two AI helpers tested it in the real Claude Code on Linux: one normal piece of work with two undos, which it also took back, and 13 special cases. They found no fault.
 
 ## 2.3.0 (2026-12-26, ddctl 1.26.0): look before an undo, save a whole folder, autosave as an extra
 
