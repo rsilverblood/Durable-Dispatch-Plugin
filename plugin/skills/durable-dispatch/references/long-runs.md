@@ -69,5 +69,5 @@ Each firing is a new session with no memory of the run.
 ## Limits
 
 - The watchdog fires at most each hour, so a stopped agent can wait up to about one hour, plus the rest of its lease (at most 30 minutes), before a firing continues its work.
-- The watchdog needs the computer. While the computer is off or asleep, no firing changes anything, and the hours count on.
+- The watchdog needs the computer. While the computer is off or asleep, no firing changes anything, and the hours count on. Tell the user at the start: "Keep computer awake" in the settings of the app (Settings, "Desktop app") keeps it on, but a closed lid still puts it to sleep.
 - Each firing uses some usage, also when it only checks.

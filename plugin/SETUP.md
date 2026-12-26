@@ -156,8 +156,11 @@ Open the settings first: click your name at the bottom left of the Claude app, t
 **Why:** the plugin uses this folder in almost each chat that changes files. When you trust it, the app asks you less often. Trust only folders in which Claude may change files at any time.
 
 1. In the list at the left, click **Desktop app**.
-2. Go down to **Trusted folders** and click **Add folder**. A window opens.
-3. Click the long field with the path at the top of that window. Copy this line, put it in, and press Enter:
+2. Go down to **Trusted folders** and click **Manage** at the right side.
+
+   ![The settings, with Desktop app at the left and the button Manage beside Trusted folders](assets/setup/8-trusted-folders.png)
+
+3. Click **Add folder**. A window opens. Click the long field with the path at the top of that window. Copy this line, put it in, and press Enter:
 
    ```
    %USERPROFILE%\Durable-Dispatch
@@ -260,6 +263,7 @@ Do not click **Remove**: it takes the plugin out.
 | Your Claude | Instructions | **Needed.** The line from step 8 must be there. If it is not, put it in: `Use the durable-dispatch skill at the start of every session.` |
 | Capabilities | Create and edit files | **Needed.** On |
 | Desktop app | Trusted folders | **Recommended.** `Durable-Dispatch` |
+| Desktop app | Keep computer awake | **For long runs:** turn it on, because nothing goes on while the computer sleeps. A closed lid still puts it to sleep |
 | The message box of a chat, not the settings | Auto or Manual | **Your choice.** With Manual, Claude asks you more often. That is good for the first try. With Auto, Claude works on, and the app checks most steps itself. Take Auto for long runs and teams of chats, because a question with no answer stops them |
 | Capabilities | Use the internet while making files, Allowed websites | Not needed. The script of the plugin makes no network connection |
 | Capabilities | Computer use | Not needed. Turn it on only when Claude must click in your other programs |

@@ -6,7 +6,7 @@
 
 A larger task with Claude can stop at any time. A usage limit ends, the app closes, the cloud workspace restarts, or you go on in a new chat. Without a record, the next chat starts from zero, or it goes on from half-changed files. Durable Dispatch writes down each step on your computer, so that the next chat knows what is done and what comes next. For long work, an hourly check continues it by itself. And when a change breaks something, you can get the old files back.
 
-Version 2.2.4. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
+Version 2.2.5. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -50,7 +50,7 @@ You need no other software, and no account other than your Claude account. WSL a
 | 3. Extra: WSL (`wsl --install` in PowerShell as administrator) and [Git for Windows](https://git-scm.com/downloads/win) | Normal chats do not need them, because the Linux machine of the app has Bash. WSL can repair a machine that does not start. Local sessions in the Code tab need the Bash of Git for Windows |
 | 4. In the Claude desktop app, click **Plugins**, **Add**, **Add marketplace**, **Add from a repository**, and enter `https://github.com/rsilverblood/Durable-Dispatch-Plugin`. Turn on **Sync automatically**, and click **Sync**. Then add **Durable Dispatch** on the Plugins page ([with pictures](plugin/SETUP.md#step-4-install-the-plugin)) | The marketplace tells the app where the plugin is. With the automatic sync, you get each new version without any work |
 | 5. Press the Windows key and R, type `%USERPROFILE%` and press Enter. Make a new folder there with the name `Durable-Dispatch` | All records and saved files go into this folder. Claude cannot make it, because it has no access to that place |
-| 6. In the settings of the app, open **Desktop app**, **Trusted folders**, and add `Durable-Dispatch`. Look under **Capabilities** that **Create and edit files** is on | The app asks you less often for the folder. Plugins and skills need the second switch |
+| 6. In the settings of the app, open **Desktop app**, click **Manage** beside **Trusted folders**, and add `Durable-Dispatch`. Look under **Capabilities** that **Create and edit files** is on | The app asks you less often for the folder. Plugins and skills need the second switch |
 | 7. Restart Windows, with **Restart** and not **Shut down** | The feature of step 2 starts to work only after a restart |
 | 8. Start a new regular chat. With **+** and **Add folder**, add `Durable-Dispatch` and the folder of your project. Then type `/ddsetup` first, and `/ddhelp` second | Claude reaches only the folders that you give to a chat. `/ddsetup` installs the script, checks the steps above with you, and shows every setting. `/ddhelp` then shows what you can do |
 
@@ -149,7 +149,7 @@ The same text as a policy is in [PRIVACY.md](PRIVACY.md).
 - **Claude follows the skill most of the time, not each time.** In 12 trials with new sessions (2.0.0-test.1), Claude obeyed 120 of 123 rules. The script enforces the most important rules by itself.
 - **What a chat has read stays in it.** The plugin loads each of its texts only when a step needs it. But no plugin can take a text out of a chat again. For new work that has nothing to do with the chat, start a new one.
 - **Undo has limits.** It covers changes that Claude made while the plugin was in use. Files with protected names, such as `.env`, get no copy. When a file changed again later, Claude asks you before it puts the old text back.
-- **Long runs need your computer to be on.** While it is off or asleep, nothing continues, and the hours count on. The author has used long runs several times.
+- **Long runs need your computer to be on.** While it is off or asleep, nothing continues, and the hours count on. The setting **Keep computer awake** helps (Settings, **Desktop app**), but a closed lid still puts it to sleep. The author has used long runs several times.
 - **Teams of chats are new.** Three tests with 5 real chats passed, all with invented projects. In one of them, a click on STOP in the main chat ended the 4 workers within 7 minutes. No large real project was tested yet.
 - **The check for secrets is simple.** It can miss a key with an unusual shape.
 - **The Claude app can change**, and a change can break a part of the plugin.

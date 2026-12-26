@@ -2,6 +2,13 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.2.5 (2026-12-26, ddctl 1.25.2): the trusted folder, with its picture
+
+- `/ddsetup` and `SETUP.md` show a picture for the trusted folder.
+- **Corrected:** the button beside **Trusted folders** is **Manage**. The texts named **Add folder** first, which comes after it.
+- For long runs, the texts name the setting **Keep computer awake**.
+- Only texts and one picture changed. The script is the same as in 2.2.2.
+
 ## 2.2.4 (2026-12-26, ddctl 1.25.2): pictures in the setup
 
 - **`/ddsetup` shows a picture for two settings of the Claude app when they are still open:** "Create and edit files", and the line in your instructions. It shows no picture for a point that is done, and it does not read the pictures itself, so they cost almost no usage. The same pictures are in `SETUP.md`.
