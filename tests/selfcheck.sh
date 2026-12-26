@@ -87,7 +87,7 @@ checks(){
     for f in "$K"/references/*.md; do grep -q -F "\`${f##*/}\`" "$CORE" || echo "SKILL.md does not name ${f##*/}"; done)"
   none "SKILL.md names each reference file, and each file that it names exists" "$miss"
   # Each picture that a text names is in the plugin, and each picture has a text (2.2.4)
-  miss="$(for x in $(grep -h -o -E '[0-9]+-[a-z0-9-]+\.png' $DOCS | sort -u); do [ -f "$P/assets/setup/$x" ] || echo "no picture $x"; done; for f in "$P"/assets/setup/*.png; do grep -q -F -- "${f##*/}" "$P/SETUP.md" || echo "SETUP.md does not show ${f##*/}"; done)"
+  miss="$(for x in $(grep -h -o -E '[0-9]+-[a-z0-9-]+\.svg' $DOCS | sort -u); do [ -f "$P/assets/setup/$x" ] || echo "no picture $x"; done; for f in "$P"/assets/setup/*; do grep -q -F -- "${f##*/}" "$P/SETUP.md" || echo "SETUP.md does not show ${f##*/}"; grep -q -i -E '<script|<metadata|<!--|href|<image|data:' "$f" && echo "${f##*/} holds more than a drawing"; done)"
   none "each picture that a text names exists, and SETUP.md shows each picture" "$miss"
   # The user must read before the start that this is an experiment with no warranty (the user, 2026-12-26)
   miss="$(for f in "$LISTING" "$README" "$P/SETUP.md"; do for x in "EXPERIMENTAL" "not .*production code" "no warranty" "no guarantee of support" "not liable" "not replace a backup"; do head -n 22 "$f" | tr '\n' ' ' | grep -q -i -E "$x" || echo "${f##*/} does not say: $x"; done; done
@@ -182,8 +182,9 @@ each exit code of ddctl is in the list of work.md ~~ skills/durable-dispatch/ref
 the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ README.md ~~ s/EXPERIMENTAL\. Use it/Use it/; s/is an experiment, and/is/
 the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ NOTICE.md ~~ s/is NOT LIABLE/is responsible/
 the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ SETUP.md ~~ s/ The undo of the plugin does not replace a backup\.//
-each picture that a text names exists, and SETUP.md shows each picture ~~ skills/durable-dispatch/references/all-settings.md ~~ s/`6-create-and-edit-files\.png`/`6-create-files.png`/
-each picture that a text names exists, and SETUP.md shows each picture ~~ SETUP.md ~~ /7-instructions\.png/d
+each picture that a text names exists, and SETUP.md shows each picture ~~ skills/durable-dispatch/references/all-settings.md ~~ s/`6-create-and-edit-files\.svg`/`6-create-files.svg`/
+each picture that a text names exists, and SETUP.md shows each picture ~~ SETUP.md ~~ /7-instructions\.svg/d
+each picture that a text names exists, and SETUP.md shows each picture ~~ assets/setup/4-sync.svg ~~ s/<title>/<metadata>x<\/metadata><title>/
 each setting that the guided setup names is a setting of ddctl ~~ skills/durable-dispatch/references/all-settings.md ~~ s/`max_workers`/`max_worker`/
 the skills and the README hold no contraction and no semicolon outside code ~~ SETUP.md ~~ 3s/$/ It doesn't matter./
 SKILL.md names each reference file, and each file that it names exists ~~ skills/durable-dispatch/SKILL.md ~~ s/`links\.md`, //
@@ -217,6 +218,8 @@ each file names the author in one way ~~ NOTICE.md ~~ s/^Copyright (C) 2026 rsil
 no command of ddctl ends before a function that it can reach ~~ skills/durable-dispatch/scripts/ddctl ~~ /^bytes_of(){/,/^}/{H;d};$G
 DEFECTS_END
 )"
+# ONLY="part of a check name": plant only the defects of these checks, for example after a change of one check
+if [ -n "${ONLY:-}" ]; then DEFECTS="$(printf '%s\n' "$DEFECTS" | grep -F -- "$ONLY")"; fi
 # Each planted defect goes on record before it exists (rule for deliberate faults, 2026-12-26). It exists only in a copy in a temporary folder
 FAULTS="${FAULTS:-$HERE/FAULTS.csv}"; mapfile -t fl < <(printf '%s\n' "$DEFECTS" | awk -F' ~~ ' 'NF>=3{print $2}' | sort -u | sed "s|^|$P/|")
 n="$(printf '%s\n' "$DEFECTS" | awk -F' ~~ ' 'NF>=3{ f=$2; sub(/.*\//,"",f); p=$3; for(i=4;i<=NF;i++) p=p " ~~ " $i; print "the plugin disagrees with itself ~~ " $1 " ~~ " f " ~~ sed: " p " ~~ (the result of that sed program)" }' | perl "$HERE/faultlog.pl" "$FAULTS" "selfcheck.sh --prove" "prove that the named check can fail" "a new folder ddself.* in the temporary folder, deleted at the end" "${fl[@]}")" || { echo "selfcheck.sh: refusing: the record of the planted defects was not written to $FAULTS" >&2; exit 2; }
@@ -231,8 +234,8 @@ while IFS= read -r l; do [ -n "$l" ] || continue; n=$((n+1)); name="${l%% ~~ *}"
   if printf '%s\n' "$out" | grep -q -F "  FAIL $name"; then caught=$((caught+1)); echo "  caught   $name"; else echo "  MISSED   $name"; fi
 done <<< "$DEFECTS"
 missing="$(printf '%s\n' "$clean" | sed -n 's/^  ok   //p' | while IFS= read -r c; do printf '%s\n' "$DEFECTS" | grep -q -F "$c ~~ " || echo "$c"; done)"
-[ -z "$missing" ] || { echo "checks with no planted defect:"; printf '%s\n' "$missing" | sed 's/^/  /'; }
+[ -z "$missing" ] || [ -n "${ONLY:-}" ] || { echo "checks with no planted defect:"; printf '%s\n' "$missing" | sed 's/^/  /'; }
 rm -rf -- "$W"; [ -e "$W" ] || printf '%s\n' "selfcheck-$(date -u +%Y%m%d%H%M%S),REMOVED,$(date -u +%Y-%m-%dT%H:%M:%SZ),,selfcheck.sh --prove,,,,,,each copy with a planted defect is deleted: $caught of $n were caught,,," >> "$FAULTS"; perl "$HERE/faultlog.pl" --xlsx "$FAULTS"
 echo "PROVE: $caught of $n planted defects caught by their named checks. The self-check has $total checks."
 # A check can have more than one planted defect. The list of checks with no planted defect must be empty
-[ "$caught" -eq "$n" ] && [ "$n" -ge "$total" ] && [ -z "$missing" ]
+[ "$caught" -eq "$n" ] && { [ -n "${ONLY:-}" ] || { [ "$n" -ge "$total" ] && [ -z "$missing" ]; }; }

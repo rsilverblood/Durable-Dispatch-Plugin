@@ -6,7 +6,7 @@
 
 A larger task with Claude can stop at any time. A usage limit ends, the app closes, the cloud workspace restarts, or you go on in a new chat. Without a record, the next chat starts from zero, or it goes on from half-changed files. Durable Dispatch writes down each step on your computer, so that the next chat knows what is done and what comes next. For long work, an hourly check continues it by itself. And when a change breaks something, you can get the old files back.
 
-Version 2.2.5. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
+Version 2.2.6. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -58,9 +58,9 @@ You need no other software, and no account other than your Claude account. WSL a
 
 | 1. Click **Plugins**, **Add**, **Add marketplace** | 2. Click **Add from a repository** |
 |---|---|
-| ![The menu of the button Add, with the entry Add marketplace](plugin/assets/setup/1-add-marketplace.png) | ![The window Add marketplace, with the entry Add from a repository](plugin/assets/setup/2-add-from-a-repository.png) |
+| ![The menu of the button Add, with the entry Add marketplace](plugin/assets/setup/1-add-marketplace.svg) | ![The window Add marketplace, with the entry Add from a repository](plugin/assets/setup/2-add-from-a-repository.svg) |
 | **3. Put the address in, and click the line that shows it** | **4. Turn on Sync automatically, and click Sync** |
-| ![The list below the field, with the address of the repository](plugin/assets/setup/3-choose-the-repository.png) | ![The address, the blue switch Sync automatically, and the button Sync](plugin/assets/setup/4-sync.png) |
+| ![The list below the field, with the address of the repository](plugin/assets/setup/3-choose-the-repository.svg) | ![The address, the blue switch Sync automatically, and the button Sync](plugin/assets/setup/4-sync.svg) |
 
 In the setup, Claude shows a card with a line for your instructions: press **Apply**. The line makes Claude use the plugin in each new chat, because Claude does not always load a plugin by itself. When no card shows, add the line yourself in **Settings**, **Your Claude**, **Instructions**: `Use the durable-dispatch skill at the start of every session.`
 
@@ -74,7 +74,7 @@ A new chat can need the two folders again. Add them at the start, or click **All
 
 **Update later:** in the Claude desktop app, click **Plugins**, **Durable Dispatch**, the button with the three dots, and **Check for updates**. Then click **Update**, if it is not gray. After it, start a new chat and say: `Update the script of Durable Dispatch on my computer, and check my settings.` Your settings keep their values. [With a picture](plugin/SETUP.md#how-to-update-the-plugin-later).
 
-![The page of the plugin, with the button with three dots and the entry Check for updates](plugin/assets/setup/5-check-for-updates.png)
+![The page of the plugin, with the button with three dots and the entry Check for updates](plugin/assets/setup/5-check-for-updates.svg)
 
 In Claude Code (2.1.275 or later), this line does step 4:
 

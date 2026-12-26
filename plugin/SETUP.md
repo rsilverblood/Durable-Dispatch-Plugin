@@ -6,6 +6,8 @@ This page is for you if you do not work with computers all day. It takes 15 to 3
 
 To copy a line from this page, move the mouse over the box with the line and click the copy picture at its right side. To put it in, press Ctrl and V together.
 
+The pictures are drawings of the Claude app. A red frame shows where to click. Your app can look a little different, but the words on the buttons are the same.
+
 | Step | What | Necessary? |
 |---|---|---|
 | 1 | Update Windows, your apps and Claude | Yes |
@@ -101,11 +103,11 @@ Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All -
 1. Open the Claude desktop app on your Windows computer, because you will use the plugin there. Click **Plugins** in the bar at the left side.
 2. Click **Add** at the top right, then **Add marketplace**.
 
-   ![The menu of the button Add, with the entry Add marketplace](assets/setup/1-add-marketplace.png)
+   ![The menu of the button Add, with the entry Add marketplace](assets/setup/1-add-marketplace.svg)
 
 3. Click **Add from a repository**.
 
-   ![The window Add marketplace, with the entry Add from a repository](assets/setup/2-add-from-a-repository.png)
+   ![The window Add marketplace, with the entry Add from a repository](assets/setup/2-add-from-a-repository.svg)
 
 4. Copy this line, click the field **Select a repository**, and put it in:
 
@@ -115,11 +117,11 @@ Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All -
 
 5. A list opens below the field. Click the line that shows this address. The word **Use** can stand in front of it.
 
-   ![The list below the field, with the address of the repository](assets/setup/3-choose-the-repository.png)
+   ![The list below the field, with the address of the repository](assets/setup/3-choose-the-repository.svg)
 
 6. Look that **Sync automatically** is on (blue). Then you get new versions without any work. Click **Sync**.
 
-   ![The address, the blue switch Sync automatically, and the button Sync](assets/setup/4-sync.png)
+   ![The address, the blue switch Sync automatically, and the button Sync](assets/setup/4-sync.svg)
 
 7. Type `Durable Dispatch` into the search field of the Plugins page. Click the plugin, and add it.
 
@@ -158,11 +160,11 @@ Open the settings first: click your name at the bottom left of the Claude app, t
 1. In the list at the left, click **Desktop app**.
 2. Go down to **Trusted folders** and click **Manage** at the right side.
 
-   ![The settings, with Desktop app at the left and the button Manage beside Trusted folders](assets/setup/8-trusted-folders.png)
+   ![The settings, with Desktop app at the left and the button Manage beside Trusted folders](assets/setup/8-trusted-folders.svg)
 
 3. Click **Add folder**. A window for the choice of a folder opens.
 
-   ![The window Trusted folders, with the button Add folder below the list and the button Done at the right](assets/setup/9-add-folder.png)
+   ![The window Trusted folders, with the button Add folder below the list and the button Done at the right](assets/setup/9-add-folder.svg)
 
 4. Click the long field with the path at the top of that window. Copy this line, put it in, and press Enter:
 
@@ -183,7 +185,7 @@ Open the settings first: click your name at the bottom left of the Claude app, t
 1. In the list at the left, click **Capabilities**.
 2. Look at **Create and edit files**. If the switch is not blue, click it.
 
-   ![The settings, with Capabilities at the left and the blue switch Create and edit files](assets/setup/6-create-and-edit-files.png)
+   ![The settings, with Capabilities at the left and the blue switch Create and edit files](assets/setup/6-create-and-edit-files.svg)
 
 *It worked when* the switch is blue.
 
@@ -212,7 +214,7 @@ Do not use **Shut down**. After it, a part of the feature can stay asleep.
 5. Answer the questions. Claude asks which plan you have: **Settings**, **Billing** shows it. Claude changes only what you allow.
 6. Claude shows a card with a line for your instructions. Click **Apply**. With this line, Claude uses the plugin in each new chat. You find the line later in the settings, under **Your Claude**, **Instructions**. If no card shows, write it there yourself. The words can be a little different from the picture:
 
-   ![The settings, with Your Claude at the left and the line for the plugin in the field Instructions](assets/setup/7-instructions.png)
+   ![The settings, with Your Claude at the left and the line for the plugin in the field Instructions](assets/setup/7-instructions.svg)
 
 7. When the setup is done, type this and press Enter:
 
@@ -243,7 +245,7 @@ Set up Durable Dispatch and go through every setting with me. Also add this line
 1. In the Claude desktop app, click **Plugins**, then **Durable Dispatch**. Its page opens.
 2. Click the button with the three dots, then **Check for updates**.
 
-   ![The page of the plugin, with the button with three dots and the entry Check for updates](assets/setup/5-check-for-updates.png)
+   ![The page of the plugin, with the button with three dots and the entry Check for updates](assets/setup/5-check-for-updates.svg)
 
 3. If the button **Update** is bright, click it. If it stays gray, you have the newest version.
 4. Look at **Version** at the bottom of that page. The newest version is at the top of the [page of the versions](https://github.com/rsilverblood/Durable-Dispatch-Plugin/releases).

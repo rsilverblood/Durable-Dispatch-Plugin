@@ -2,6 +2,13 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.2.6 (2026-12-26, ddctl 1.25.2): the pictures are drawings
+
+- The nine pictures of the setup are drawings (SVG) now, not screenshots. They stay sharp at each size, a screen reader can read their text, and they hold no part of a real screen.
+- All nine need 14 KB together. The screenshots needed 65 KB.
+- Each drawing names nine fonts and takes the first one that the computer has.
+- Only texts and pictures changed. The script is the same as in 2.2.2.
+
 ## 2.2.5 (2026-12-26, ddctl 1.25.2): the trusted folder, with its picture
 
 - `/ddsetup` and `SETUP.md` show two pictures for the trusted folder.
