@@ -32,7 +32,7 @@ Version 2.2.3. The author tested it on one Windows computer, and one other perso
 
 | You need | Why |
 |---|---|
-| Windows 10 (version 2004 or later) or Windows 11, with the Claude desktop app | Only the desktop app can reach the files on your computer. The plugin was tested only on Windows. For now, do not expect it to work on macOS, on Linux or on a phone |
+| Windows 11 with all updates, and the Claude desktop app | Only the desktop app can reach the files on your computer. The plugin was tested only on Windows. For now, do not expect it to work on macOS, on Linux or on a phone |
 | The Windows feature Virtual Machine Platform | The app uses it to run a small Linux machine on your computer. The script of the plugin runs in that machine, because it needs Bash |
 | A folder named `Durable-Dispatch` in your user folder (`%USERPROFILE%`), in the trusted folders of the app | The plugin keeps all its records there: the next steps, the saved files for undo, and your settings. A chat can end or lose its workspace, but this folder stays |
 | A regular chat, not an incognito chat | In an incognito chat, Claude cannot create files or run code |
@@ -54,6 +54,14 @@ You need no other software, and no account other than your Claude account. WSL a
 | 7. Restart Windows, with **Restart** and not **Shut down** | The feature of step 2 starts to work only after a restart |
 | 8. Start a new regular chat. With **+** and **Add folder**, add `Durable-Dispatch` and the folder of your project. Then type `/ddsetup` first, and `/ddhelp` second | Claude reaches only the folders that you give to a chat. `/ddsetup` installs the script, checks the steps above with you, and shows every setting. `/ddhelp` then shows what you can do |
 
+**Step 4 in pictures:**
+
+| 1. Click **Plugins**, **Add**, **Add marketplace** | 2. Click **Add from a repository** |
+|---|---|
+| ![The menu of the button Add, with the entry Add marketplace](plugin/assets/setup/1-add-marketplace.png) | ![The window Add marketplace, with the entry Add from a repository](plugin/assets/setup/2-add-from-a-repository.png) |
+| **3. Put the address in, and click the line that shows it** | **4. Turn on Sync automatically, and click Sync** |
+| ![The list below the field, with the address of the repository](plugin/assets/setup/3-choose-the-repository.png) | ![The address, the blue switch Sync automatically, and the button Sync](plugin/assets/setup/4-sync.png) |
+
 In the setup, Claude shows a card with a line for your instructions: press **Apply**. The line makes Claude use the plugin in each new chat, because Claude does not always load a plugin by itself. When no card shows, add the line yourself in **Settings**, **Your Claude**, **Instructions**: `Use the durable-dispatch skill at the start of every session.`
 
 If the app does not know `/ddsetup`, or if you want a short setup with one question, write:
@@ -65,6 +73,8 @@ Set up Durable Dispatch on my computer. Also add this line to my instructions fo
 A new chat can need the two folders again. Add them at the start, or click **Allow** when Claude asks.
 
 **Update later:** in the Claude desktop app, click **Plugins**, **Durable Dispatch**, the button with the three dots, and **Check for updates**. Then click **Update**, if it is not gray. After it, start a new chat and say: `Update the script of Durable Dispatch on my computer, and check my settings.` Your settings keep their values. [With a picture](plugin/SETUP.md#how-to-update-the-plugin-later).
+
+![The page of the plugin, with the button with three dots and the entry Check for updates](plugin/assets/setup/5-check-for-updates.png)
 
 In Claude Code (2.1.275 or later), this line does step 4:
 

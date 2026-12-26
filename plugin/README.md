@@ -30,7 +30,7 @@ Version 2.2.3. The author tested it on one Windows computer, and one other perso
 
 | You need | Why |
 |---|---|
-| Windows 10 (version 2004 or later) or Windows 11, with the Claude desktop app | Only the desktop app can reach the files on your computer. The plugin was tested only on Windows. For now, do not expect it to work on macOS, on Linux or on a phone |
+| Windows 11 with all updates, and the Claude desktop app | Only the desktop app can reach the files on your computer. The plugin was tested only on Windows. For now, do not expect it to work on macOS, on Linux or on a phone |
 | The Windows feature Virtual Machine Platform | The app uses it to run a small Linux machine on your computer. The script of the plugin runs in that machine, because it needs Bash |
 | A folder named `Durable-Dispatch` in your user folder (`%USERPROFILE%`), in the trusted folders of the app | The plugin keeps all its records there: the next steps, the saved files for undo, and your settings. A chat can end or lose its workspace, but this folder stays |
 | A regular chat, not an incognito chat | In an incognito chat, Claude cannot create files or run code |
