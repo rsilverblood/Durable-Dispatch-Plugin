@@ -19,7 +19,7 @@ These skills name tools and limits of the Claude app. The app can change them. T
 - A permission card with no answer blocks the chat that shows it.
 - `propose_setting_change` (name prefix `mcp__claude_ai__`): shows a card with a line for the user's saved instructions. Nothing changes before the user presses Apply. Use it only when the user's own message asks for the line.
 - `AskUserQuestion`: a question to the user with options.
-- `SendUserFile`: sends a file to the user in the chat. The file gets a `fileUuid` that `device_commit_files` also takes.
+- `SendUserFile`: sends a file to the user in the chat. With `display`: `render`, a picture shows in the chat. The file gets a `fileUuid` that `device_commit_files` also takes.
 - `SendUserMessage`: a message to the user that does not end the turn. The user can answer while the turn runs, and the answer comes with the next tool result (seen on 2026-12-26).
 - `Agent`: starts a subagent. Its `model` takes a family name (`haiku`, `sonnet`, `opus` or `fable`), and its `effort` takes `low`, `medium`, `high`, `xhigh` or `max`. An `effort` needs the word of the user or of a skill.
 - `TaskList` and `TaskGet`: the task list of the chat, and one task of it.

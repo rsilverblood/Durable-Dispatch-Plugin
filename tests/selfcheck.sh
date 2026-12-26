@@ -86,6 +86,9 @@ checks(){
   miss="$(for x in $(grep -o -E '`[a-z-]+\.md`' "$CORE" | tr -d '`' | sort -u); do [ -f "$K/references/$x" ] || echo "SKILL.md names $x, and there is no such file"; done
     for f in "$K"/references/*.md; do grep -q -F "\`${f##*/}\`" "$CORE" || echo "SKILL.md does not name ${f##*/}"; done)"
   none "SKILL.md names each reference file, and each file that it names exists" "$miss"
+  # Each picture that a text names is in the plugin, and each picture has a text (2.2.4)
+  miss="$(for x in $(grep -h -o -E '[0-9]+-[a-z0-9-]+\.png' $DOCS | sort -u); do [ -f "$P/assets/setup/$x" ] || echo "no picture $x"; done; for f in "$P"/assets/setup/*.png; do grep -q -F -- "${f##*/}" "$P/SETUP.md" || echo "SETUP.md does not show ${f##*/}"; done)"
+  none "each picture that a text names exists, and SETUP.md shows each picture" "$miss"
   # The user must read before the start that this is an experiment with no warranty (the user, 2026-12-26)
   miss="$(for f in "$LISTING" "$README" "$P/SETUP.md"; do for x in "EXPERIMENTAL" "not .*production code" "no warranty" "no guarantee of support" "not liable" "not replace a backup"; do head -n 22 "$f" | tr '\n' ' ' | grep -q -i -E "$x" || echo "${f##*/} does not say: $x"; done; done
     for x in "EXPERIMENTAL" "production" '"AS IS"' "WITHOUT WARRANTY OF ANY KIND" "NO guarantee of" "NOT LIABLE" "you waive" "make your own backup" "section 7(a)"; do tr '\n' ' ' < "$P/NOTICE.md" | tr -s ' ' | grep -q -F -- "$x" || echo "NOTICE.md does not say: $x"; done; grep -q "experimental" "$K/references/all-settings.md" || echo "the guided setup does not say it")"
@@ -179,6 +182,8 @@ each exit code of ddctl is in the list of work.md ~~ skills/durable-dispatch/ref
 the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ README.md ~~ s/EXPERIMENTAL\. Use it/Use it/; s/is an experiment, and/is/
 the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ NOTICE.md ~~ s/is NOT LIABLE/is responsible/
 the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ SETUP.md ~~ s/ The undo of the plugin does not replace a backup\.//
+each picture that a text names exists, and SETUP.md shows each picture ~~ skills/durable-dispatch/references/all-settings.md ~~ s/`6-create-and-edit-files\.png`/`6-create-files.png`/
+each picture that a text names exists, and SETUP.md shows each picture ~~ SETUP.md ~~ /7-instructions\.png/d
 each setting that the guided setup names is a setting of ddctl ~~ skills/durable-dispatch/references/all-settings.md ~~ s/`max_workers`/`max_worker`/
 the skills and the README hold no contraction and no semicolon outside code ~~ SETUP.md ~~ 3s/$/ It doesn't matter./
 SKILL.md names each reference file, and each file that it names exists ~~ skills/durable-dispatch/SKILL.md ~~ s/`links\.md`, //

@@ -2,6 +2,12 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.2.4 (2026-12-26, ddctl 1.25.2): pictures in the setup
+
+- **`/ddsetup` shows a picture for two settings of the Claude app when they are still open:** "Create and edit files", and the line in your instructions. It shows no picture for a point that is done, and it does not read the pictures itself, so they cost almost no usage. The same pictures are in `SETUP.md`.
+- The README of the repository shows the pictures of the installation, and the requirement is Windows 11. Both are online since 2026-12-26.
+- The self-check now has 44 checks: each picture that a text names exists, and `SETUP.md` shows each picture.
+
 ## 2.2.3 (2026-12-26, ddctl 1.25.2): how to update
 
 - **The update of the plugin, click by click.** `SETUP.md` has a new part with a picture: the page of the plugin, the button with the three dots, **Check for updates**, and **Update**. The README, the guide, the tutorial, the help and the setup text of the skill say the same.

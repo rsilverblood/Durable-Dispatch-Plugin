@@ -174,6 +174,8 @@ Open the settings first: click your name at the bottom left of the Claude app, t
 1. In the list at the left, click **Capabilities**.
 2. Look at **Create and edit files**. If the switch is not blue, click it.
 
+   ![The settings, with Capabilities at the left and the blue switch Create and edit files](assets/setup/6-create-and-edit-files.png)
+
 *It worked when* the switch is blue.
 
 ## Step 7: restart Windows
@@ -199,7 +201,10 @@ Do not use **Shut down**. After it, a part of the feature can stay asleep.
    ```
 
 5. Answer the questions. Claude asks which plan you have: **Settings**, **Billing** shows it. Claude changes only what you allow.
-6. Claude shows a card with a line for your instructions. Click **Apply**. With this line, Claude uses the plugin in each new chat.
+6. Claude shows a card with a line for your instructions. Click **Apply**. With this line, Claude uses the plugin in each new chat. You find the line later in the settings, under **Your Claude**, **Instructions**. If no card shows, write it there yourself. The words can be a little different from the picture:
+
+   ![The settings, with Your Claude at the left and the line for the plugin in the field Instructions](assets/setup/7-instructions.png)
+
 7. When the setup is done, type this and press Enter:
 
    ```
