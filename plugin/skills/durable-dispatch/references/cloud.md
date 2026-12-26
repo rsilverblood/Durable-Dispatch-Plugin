@@ -6,7 +6,7 @@ A cloud workspace can restart at any time, and a restart loses all work that is 
 
 ## Find the folder
 
-In the resume check (`SKILL.md`, "Resume check", step 1), when no connected folder is or holds `Durable-Dispatch`, look for `Durable-Dispatch` in the `homeDirectories` list of `get_device_info`. If it is there, it exists but is not connected. Request it once with `device_request_folder_access` for `~/Durable-Dispatch`, with the reason "durable-dispatch keeps its handoff files here".
+In the resume check (`SKILL.md`, "Resume check", step 1), when no connected folder is or holds `Durable-Dispatch`, look for `Durable-Dispatch` in the `homeDirectories` list of `get_device_info`. If it is there, it exists but is not connected. (Another spelling: `references/install.md`, step 1.) Request the folder once with `device_request_folder_access` for `~/Durable-Dispatch`, with the reason "durable-dispatch keeps its handoff files here".
 
 ## Linked sessions
 
@@ -16,6 +16,8 @@ After the resume check (`SKILL.md`, "Resume check"), read `linked_apply` with `d
 - `never`: only propose. ddctl refuses the apply.
 
 For small work, after `ddctl keep` or `ddctl snapshot`, a linked session edits the file in the shell on the computer. It does not retype a file from tool output, which can be cut short.
+
+**git in a linked session.** git deletes its own lock files. Before the first git command that changes the repository, request delete permission once for the project folder ("git removes its own lock files"). Remove an old lock file only after the user's yes.
 
 ## Waits (cloud workspace)
 
@@ -27,7 +29,7 @@ An agent that goes on running while it waits (it checks a worker, a run or a lea
 
 A restart keeps no sign in the workspace that you can trust: some files stay, and all programs that ran are gone. The boot value of the workspace changes at each restart. Read it in the shell of your cloud workspace, not in `device_bash`: `cut -c1-8 /proc/sys/kernel/random/boot_id`.
 
-Read it before each `ddctl task <id> start`, `ddctl task <id> take`, `ddctl claim` and `ddctl step`, and add it to that command: `--boot <value>`. ddctl keeps the value of each holder in the project file `BOOT`. When your value is new, ddctl prints `RESTART_SEEN:` and records the restart by itself. Then:
+Read it before each `ddctl task <id> start`, `ddctl task <id> take`, `ddctl claim`, `ddctl begin` and `ddctl step`, and add it to that command: `--boot <value>`. ddctl keeps the value of each holder in the project file `BOOT`. When your value is new, ddctl prints `RESTART_SEEN:` and records the restart by itself. Then:
 1. Check what stopped: each program that ran in the cloud workspace, and each file that is not there now.
 2. Continue from the records, not from memory.
 3. Add the entry that the `RESULT_DUE:` line asks for (`references/results.md`). Use `RESTART_RECOVERED`, or `MISS` when work was lost.
@@ -87,7 +89,7 @@ This part is for each session in a cloud workspace that runs commands on the com
 - A session that only proposes uses `device_bash` for commands that only read, for ddctl, for writes inside Durable-Dispatch, and for the one `mkdir` that creates Durable-Dispatch (`references/install.md`). A linked session that may change files also uses it for small edits after a snapshot, and for the project's tests. No session installs a tool on the computer without the user's yes. Each call stops after 120 seconds, or up to 180 seconds with `timeout_ms`, and the computer stops each process that the call started when the call ends (`references/cloud.md`, "Long runs").
 - The cloud workspace is scratch space. Anything worth keeping leaves the container in the same step that made it. If analysis needs an install, add the command to `cloud-setup.sh` for the next cloud session. A cloud test result never replaces the desktop tests.
 - Save files to the desktop by the first route that works:
-  1. **File transfer.** Write the files in the cloud workspace under `/mnt/user-data/outputs/durable-dispatch/`. Send them with one `device_commit_files` call. Each entry has the file's `stagedPath` and a `devicePath`, such as `~/Durable-Dispatch/projects/<id>/jobs/<job>/files/<path>`. One call takes up to 50 files, and it creates missing folders. A file that you just wrote can need a few seconds before the call can read it. `ddctl seal` checks each file in `files/` against CHANGES.txt, so a damaged transfer cannot pass. For other files, compare `sha256sum` on the desktop with the cloud copy. A transfer can report success and still write an older copy of a file that you changed seconds before: if the hash differs, wait 10 seconds, send it again, and check again. When the resend fixes it, record `TRANSFER_CAUGHT` (`SKILL.md`, "Real-world results").
+  1. **File transfer.** Write the files in the cloud workspace under `/mnt/user-data/outputs/durable-dispatch/`. Send them with one `device_commit_files` call. Each entry has the file's `stagedPath` and a `devicePath`, such as `~/Durable-Dispatch/projects/<id>/jobs/<job>/files/<path>`. One call takes up to 50 files, and it creates missing folders. A file that you just wrote can need a few seconds before the call can read it. `ddctl seal` checks each file in `files/` against CHANGES.txt, so a damaged transfer cannot pass. For other files, compare `sha256sum` on the desktop with the cloud copy. A transfer can report success and still write an older copy of a file that you changed seconds before: if the hash differs, wait 10 seconds, send it again, and check again. When the resend fixes it, record `TRANSFER_CAUGHT` (`references/results.md`).
   2. **device_bash with a here-document**, for one text file under about 2 KB: `cat > "<file>" <<'DD_EOF_x7'`, then the text, then `DD_EOF_x7` on its own line. Do not send a file as encoded text in a command: that costs far more usage than a transfer.
   3. **Chat mode** (the desktop is off, asleep or not linked, or its tools disappear): retry the call one time, then tell the user in one line. Send each job file with `SendUserFile`: the files of `files/`, CHANGES.txt, PROPOSAL.md and changes.patch. A file sent this way has a `fileUuid`, which `device_commit_files` also takes when the desktop is back.
      - If the job is sealed, send MANIFEST.txt last, and put the exit line in the reply.

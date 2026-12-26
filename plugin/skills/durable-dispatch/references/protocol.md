@@ -11,12 +11,12 @@ Read this file when a task is one job or a plan (`SKILL.md`, "Size the task"). I
 - A session that only proposes does the proposal work and seals it: an unlinked session, a linked session with `linked_apply: never`, a linked session whose user answered "Leave it as a proposal", and an unattended run with `ask`. A later desktop or linked session applies the job.
 - Research, planning and writing that need few files of the computer can run in a cloud workspace.
 
-**Delegation.** A subagent adds its own context and its own usage to the session, often more than the work that it saves. It is worth it for independent parts that can run at the same time, for a large part (more than about 10 tool calls) that is better in a fresh context, or for a part that needs another model. Do small and sequential work yourself. Brief a worker with its ticket path and the path of `references/worker.md`: the ticket is the full brief. Say in the brief each rule that the worker must follow, because a worker does not see this conversation.
+**Delegation.** A subagent adds its own context and its own usage to the session, often more than the work that it saves. It is worth it for independent parts that can run at the same time, for a large part (more than about 10 tool calls) that is better in a fresh context, or for a part that needs another model. Do small and sequential work yourself. Brief a worker with its ticket path and the path of `references/worker.md`: the ticket is the full brief. Say in the brief each rule that the worker must follow: it does not see this conversation.
 
-**Model.** You cannot change the model of your own session. `ddctl model <type>` gives the model and the effort for a subagent from the user's plan and settings, with `<type>` one of mechanical, standard, complex, security and hardest. Pass both to the `Agent` tool: with no `effort`, `opus_effort` has no effect. When a job fails, record it with `ddctl log`, and go up one model (Fable only when `ddctl model` names it). The user's word about models wins.
+**Model.** You cannot change the model of your own session. `ddctl model <type>` gives the model and the effort for a subagent from the user's plan and settings, with `<type>` one of mechanical, standard, complex, security and hardest. Pass both to the `Agent` tool: with no `effort`, `opus_effort` has no effect. When a job fails, record it with `ddctl log`, try one time with more effort, then go up one model (Fable only when `ddctl model` names it). The user's word about models wins.
 
 **Limits.** These are the user's hard limits, and ddctl applies them:
-- `ddctl workers <mode>` prints the worker limit for this chat session (`mode`, `max_workers`). The limit counts the workers that this chat session runs at the same time, not those of other chats. It is a ceiling, not a target.
+- `ddctl workers <mode>` prints the worker limit for this chat session (`mode`, `max_workers`). The limit counts the workers that this chat session runs at the same time, not those of other chats. It is a ceiling.
 - After each worker ends, add its tokens: `ddctl tokens <id> add <n> <job> --holder <holder>`. At `worker_token_limit`, `exceed_worker_token_limit: ask` means that you ask the user before the next worker.
 - Before you create a scheduled task that tests the plugin, run `ddctl test-session <id> "<label>" --holder <holder>`. With `test_sessions_max: 0` (the default), ddctl refuses, and you create no such task.
 
@@ -37,7 +37,7 @@ Each file has one writer, so parallel sessions never overwrite each other:
 - **Issuer:** TICKET.md, one time (`ddctl ticket`).
 - **Worker:** its own job's PROPOSAL.md, CHANGES.txt, files/, changes.patch, review/, scratch/, PROGRESS.md and MANIFEST.txt.
 - **Desktop applier:** RESULT.md, backup/ and removed/ (all through ddctl).
-- **Each chat:** its own file in real-world-results/ (`ddctl result`, `SKILL.md`, "Real-world results").
+- **Each chat:** its own file in real-world-results/ (`ddctl result`, `references/results.md`).
 
 TASK, TASK.LEASE, LEASE, PAUSED and RESULT.md are logs that ddctl only adds lines to. Read them with `ddctl task <id> show` and `ddctl state <id>`, and do not edit them by hand. If STATE.md looks stale, a new coordinator rebuilds it from `ddctl state <id>`.
 
@@ -52,13 +52,13 @@ To move up, seal the job at its Scope when its part is complete. If its part can
 3. For each job, choose the venue and the model (section 0), then issue it:
    `ddctl ticket <id> <job> --goal "..." --scope "..." --done "..." --venue desktop|cloud|either --model "sonnet, medium effort" --issuer <holder>`
    - The job name is the UTC time from `date -u +%Y%m%d-%H%M`, a dash and a short name, for example `20261124-1530-strip-input`. ddctl refuses a name that exists or is in the archive.
-   - Add `--depends <job>`, `--parent <job>` or `--supersedes <job>` when they apply. `ddctl apply` refuses a job until the job that it depends on is APPLIED.
+   - Add `--depends <job>` (one for each), `--parent <job>` or `--supersedes <job>`. `ddctl apply` refuses a job until the job that it depends on is APPLIED.
    - Write "Done when" as commands that the desktop can run, when you can.
    - Keep each job small, with one purpose: a small job is quick to validate, and a stop loses less work.
    - Add `--allow-test-delete <path>` only when the user asked in this chat to delete that test file.
 4. For a one-job task, the coordinator is its worker (`references/worker.md`). Otherwise give each worker only its ticket path and the path of `references/worker.md`. When a worker returns `YIELD <job>`, start a new worker for that job at once, or when `ddctl index <id>` shows it as `YIELDED`. When a worker returns its files and an `EXIT 0 nonce=` line with no seal, seal it (`references/worker.md`, step 9).
 5. Record progress at the points where a new session would need it: `ddctl step <id> "<what is done>" "<next step>" --holder <holder>` after a job is issued, sealed or applied, before a wait or a question, and at a handoff. Write the next step as one action that names the file and the command. Record a failed approach with `ddctl task <id> ruled-out "<approach>: <why>" --holder <holder>`: `task take` prints these dead ends. Before a longer action, run `ddctl task <id> renew <holder> <minutes>`, at about twice your estimate.
-6. **Project map.** In a project with more than about 20 files, keep `MAP.md` in the project's handoff folder: one line for each file or folder that sessions use, at most about 60 lines. Build it from file names and headings, not from whole files. Before `task done` or `task handoff`, update the lines for the files that the task added, moved or split.
+6. **Project map.** `MAP_DUE`: run `ddctl map <id> "<project folder>"`, then search with `--find` before you read files. For notes that an index cannot give, keep `MAP.md` in the handoff folder: one line for each file or folder, 60 lines at most. Before `task done` or `task handoff`, update its lines for the files that the task added, moved or split.
 7. When your part ends:
    - A coordinator that only proposes, after the last seal: `ddctl task <id> handoff "validate and apply <jobs>" --holder <holder>`, then end the reply as `references/worker.md`, step 10, says.
    - A desktop coordinator, when each job is APPLIED, REJECTED or SUPERSEDED: `ddctl task <id> done --holder <holder>`.

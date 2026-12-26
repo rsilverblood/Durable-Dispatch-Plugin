@@ -1,0 +1,18 @@
+name: It helped me
+description: A time when the plugin saved work, or when it made no difference
+labels: [feedback]
+body:
+  - type: markdown
+    attributes:
+      value: "Both answers help: that it saved work, and that it did not. Issues are public, so name no private files or people."
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: "For example: a chat stopped, and the next one continued from the saved step."}
+    validations: {required: true}
+  - type: dropdown
+    id: needed
+    attributes: {label: "Would you have lost work without the plugin?", options: ["Yes", "No", "I do not know"]}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Version of the plugin, placeholder: "2.2.0"}

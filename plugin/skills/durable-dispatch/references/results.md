@@ -1,10 +1,24 @@
-Read this file (`SKILL.md`, "Real-world results") before the first `ddctl result` or `ddctl results` of a chat. The table of events stays in the core skill. This file gives how to record and who may read.
+Read this file at a `RESULT_DUE` line, and before the first `ddctl result` or `ddctl results` of a chat. This file names the events, and it gives how to record and who may read.
 
 # Real-world results: how to record and read
+
+This record shows when the plugin helped and when it missed. It is off by default: after `RESULTS_OFF`, add nothing. Add one entry for each event that ddctl cannot see. Read the folder only with `ddctl results`, and only to measure the plugin.
 
 The folder `Durable-Dispatch/real-world-results` has one file for each chat: `<chat id>.md`. Each entry is one event. Record each event with:
 
 `ddctl result <chat id> <EVENT> "<what happened>" --did "<what the plugin did>" --project <id> --session <link> --needed yes|no|unknown`
+
+| EVENT | When |
+|---|---|
+| `RESTART_RECOVERED` | The cloud workspace restarted, and the work continued from the records. |
+| `INTERRUPTION_RESUMED` | Work that stopped early continued, or was recovered, from its records. |
+| `YIELD_CONTINUED` | A new agent continued a yielded job or task. |
+| `GUARD_REFUSED` | ddctl refused a harmful step (exit 3, 4 or 6, a protected name, a secret, a test delete), not your own bad input. |
+| `ROLLBACK` | A rollback or a restore put the files back after a failed test. |
+| `TRANSFER_CAUGHT` | A hash check after a file transfer found a damaged or old copy, and the resend fixed it. |
+| `MISS` | Work was lost, or a plugin rule failed. Say what, and how much. |
+| `OTHER` | Another real help. |
+| `CORRECTION` | An earlier entry is wrong, in any chat. |
 
 - **Chat id.** Use the id of this chat when the session shows it. Otherwise use `CLAUDE_CODE_SESSION_ID`: run `echo "$CLAUDE_CODE_SESSION_ID"` in the shell of your cloud workspace, not in `device_bash`. If neither exists, use `unknown-<UTC date and time>-<holder>`. Use one id for the whole chat. Add a link to this session with `--session` when you have one.
 - **What to write.** Only what happened, in general words: the kind of stop, how long it lasted, what the records held, and how many files or steps were saved or lost. No task text, no file content and no secret. Each of the two texts takes at most 600 characters: ddctl refuses a longer one.

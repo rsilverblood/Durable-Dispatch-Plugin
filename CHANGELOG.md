@@ -2,6 +2,46 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.2.0 (2026-12-26, ddctl 1.25.0): several chats with one master, permissions between projects, recommendations that fit you, and less compute
+
+- New command `ddctl team`, only for a team that you ask for: one chat is the master, and other chats do its jobs. They talk through files, one `speak.md` and one `ack.md` for each chat.
+- Only the user starts a team. The script wants the words of the user, and writes them into the log. Before the start, Claude records what each part needs and where the answer is (`ddctl team need`), and `ddctl team map` shows which jobs can run at the same time, which must wait, and which name the same file.
+- `ddctl team map` works out the best number of chats. It uses the dependencies and the estimate of each job (`ddctl ticket --est MINUTES`), gives the time for one chat and for each number of worker chats, and takes the lowest number that comes within 10% of the best time. When a team is not faster than one chat, it says so before the start.
+- New settings `team_max_chats` (4), `team_default_chats` (auto: the calculated number) and `team_verify_plan` (auto). The fixed limit is 16 worker chats. For more chats than your maximum, or for another way than your settings, the script starts nothing before a click in a dialog.
+- New setting `ask_priorities` (true): Claude asks at the start of a chat what matters most to you. New commands `ddctl task ... priorities` and `ddctl task ... decision` keep your priorities and your choices on record.
+- New form for a choice in a project: title, problem, example, a table of the options with pros and cons, a table of how each option fits your latest priorities, and a recommendation with its reasons.
+- New command `ddctl begin`: the start of small work with records is one call. Before, it was four.
+- New command `ddctl ran`: a sorted list of test runs and benchmarks for each project. It says `RAN` when neither the test nor the files changed since the last good run, and `DUE` with the reason when a run is needed.
+- A warning about usage stands near the top of the README and the guide. The self-check refuses a version without it.
+- New command `ddctl turbo` and Turbo Mode: higher limits for one chat and one piece of work (2x, 4x or full), only on the word of the user, only after a click, and only with a gain.
+- New command `ddctl pair`: the user can connect two chats. Each one then knows the task of the other one, and both share one board (selective memory).
+- New command `ddctl fault`: a deliberate fault goes into a spreadsheet of the chat before it exists, and only into a copy. An open fault stops the end of a task, and a faulty copy gets no seal. `ddctl fault ... merge` puts the spreadsheets of all chats into one.
+- `ddctl claim`, `keep` and `begin` stop at `FILE_BUSY` when another chat or agent has the file. `ddctl files` shows who has which files. Two claims for one file at the same moment give one winner.
+- In a team, only the main chat reads and writes the project folder. New: `ddctl team ... get` (copies) and `put` (a request to put a file into the project).
+- The main chat hears when the team is larger or smaller than the rest of the plan needs (`TEAM_SIZE`), and it can close an idle chat (`ddctl team ... dismiss`).
+- New command `ddctl map` and new setting `map_size` (1.5MB): an index of the files and names of a large project.
+- New `TUTORIAL.md`: example prompts for each feature, each with a note about its usage.
+- Help in the chat, and a preview of a prompt (`references/help.md`). New setting `help_line` (true): the first reply of a chat says how to ask for help.
+- The first setup asks one question (your plan) and says what to do next. The messages for a wrong folder name, a Windows path and a folder that is not connected say how to go on.
+- A size in the settings can have a point, such as `1.5GB`. Before, `size_warn: 1.5GB` counted as 1 GB.
+- A test with about 6,600 damaged settings, settings files and records (negative values, NaN, infinity, letters, commands, half files, random bytes). No value ran as a command, and no file outside the folders changed. Repaired after it:
+  - A setting in capital letters now counts. Before, `linked_apply: AUTO` had a warning but still counted, and other settings did not count.
+  - An update no longer writes into a settings file that an editor saved as UTF-16. Before, it mixed two kinds of text in the file.
+  - When the settings file has no setting that ddctl can read (for example after a power cut), is a folder, or is too large, each command that your limits can forbid stops. Before, the defaults counted with no word.
+  - `worker_token_limit` above its largest value no longer counts.
+  - A task record with the line ends of Windows still shows its open task. Before, the resume check did not see it.
+- New reference file `saving.md`: rules that save tokens and time, from public research and tests by others.
+- The most used commands of the script are faster. On one Windows computer, `step` takes 73 ms (before: 123 ms). In the cloud workspace, `index` of a project with 35 jobs takes 48 ms (before: 236 ms). `prefs --check` and `accept` are 2 to 4 ms slower. The table is in the user guide, "Speed of 2.2.0".
+- Kill switch: when the master gives no sign of life for 10 minutes (or less, down to 3), at `stop the team`, or when the time of the team is over, each chat of the team saves its work and stops. A stopped team starts no new work, and no chat takes over by itself.
+- The master does not end its turn by itself while its team is live.
+- While a team is live, only its master issues jobs and changes the project. The script refuses a chat that is not in the team.
+- New command `ddctl link`: a project is closed for other projects until the user opens it for a time, with one of three levels (messages, copies of named files, proposed jobs).
+- `ddctl step --new-prompt`: a message of the user starts the hours of `max_prompt_hours` again. Before, the time that Claude waited for an answer counted too.
+- `ddctl ticket` keeps each `--depends`. Before, all versions kept only the last one and said nothing, so a job could start before the jobs that it needs. An option that is given two times is now refused.
+- The end of a long run switches its scheduled task off. Before, Claude was told to delete it, and a delete in the Claude app also removes the chats that the task started. The line `WATCHDOG_DELETE` is now `WATCHDOG_OFF`.
+- The table of result events moved from the skill text into `references/results.md`, so each chat reads less.
+- Tests with invented projects. Seven small modules: 3 simulated chats took 165 seconds and 295,760 tokens, one chat alone 187 seconds and 110,238 tokens. A website with 11 files: 5 real chats of the Claude app took 4 minutes 56 seconds. A click on STOP in the main chat, with a limit of 5 minutes: the 4 workers ended 6 minutes 39 seconds to 6 minutes 50 seconds later, with all work saved.
+
 ## 2.1.0 (2026-12-25, ddctl 1.22.0): undo for each change
 
 - New command `ddctl keep`: it saves the files before a small edit, with one call and no task. Before, small edits had no backup.

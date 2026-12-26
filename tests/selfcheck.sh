@@ -71,16 +71,16 @@ checks(){
       [ "$k" = protected ] && continue; grep -q "^| \`$k\` | $x |" "$README" || echo "$k=$x"; done)"
   none "each default in the README is the default of ddctl" "$miss"
   # --- lines, codes, events, references ---
-  miss="$(for x in OPEN TASK INTERRUPTED_TASK PAUSED_TASK HANDOFF_TASK YIELDED_TASK WAITING_TASK YIELDED_JOB WAITING_JOB STALE SIZE PURGE PURGE_ASK STILL_OVER PREFS RUN RUN_LIMIT; do
+  miss="$(for x in OPEN TASK INTERRUPTED_TASK PAUSED_TASK HANDOFF_TASK YIELDED_TASK WAITING_TASK YIELDED_JOB WAITING_JOB STALE SIZE PURGE PURGE_ASK STILL_OVER PREFS RUN RUN_LIMIT TEAM; do
       case "$x" in *_JOB) grep -q -F '}_JOB ' "$DD" && grep -q -F "${x%_JOB}" "$DD" || echo "$x is not in ddctl";; *) grep -q -F "$x" "$DD" || echo "$x is not in ddctl";; esac
-      grep -q "\`$x" "$CORE" || echo "$x has no row"; done)"
-  none "each kind of index line is in ddctl and in the table of the core skill" "$miss"
+      grep -q "^|.*\`$x" "$K/references/index-lines.md" || echo "$x has no row"; done)"
+  none "each kind of index line is in ddctl and in the table of index-lines.md" "$miss"
   # Since 2.0.0-test.3: the lines of ddctl monitor, and the line kinds of a run, each with a row in the table of long-runs.md
-  miss="$(for x in RUN_OK RUN_WAITING RESUME_DUE RUN_LIMIT RUN_DONE RUN_ENDED RUN_NONE WATCHDOG_DUE WATCHDOG_STALE WATCHDOG_DELETE MONITOR_RESTARTED; do
+  miss="$(for x in RUN_OK RUN_WAITING RESUME_DUE RUN_LIMIT RUN_DONE RUN_ENDED RUN_NONE WATCHDOG_DUE WATCHDOG_STALE WATCHDOG_OFF MONITOR_RESTARTED; do
       grep -q -F "$x:" "$DD" || echo "$x is not in ddctl"; grep -q "^| \`$x\` |" "$K/references/long-runs.md" || echo "$x has no row"; done)"
   none "each line of ddctl monitor is in ddctl and has a row in the long-run reference" "$miss"
-  miss="$(for x in $(sed -n 's/^RESULT_EVENTS="\(.*\)"$/\1/p' "$DD"); do grep -q "^| \`$x\` |" "$CORE" || echo "$x"; done)"
-  none "each result event of ddctl has a row in the core skill" "$miss"
+  miss="$(for x in $(sed -n 's/^RESULT_EVENTS="\(.*\)"$/\1/p' "$DD"); do grep -q "^| \`$x\` |" "$K/references/results.md" || echo "$x"; done)"
+  none "each result event of ddctl has a row in results.md" "$miss"
   miss="$(for x in $(grep -o -E '(exit|return) [1-7]([^0-9]|$)' "$DD" | grep -o '[1-7]' | sort -u); do grep -q "Exit codes:.* $x " "$CORE" || echo "exit $x"; done)"
   none "each exit code of ddctl is in the list of SKILL.md" "$miss"
   miss="$(grep -h -o -E 'SKILL\.md`, "[^"]+"' $DOCS | sort -u | sed 's/^SKILL\.md`, "//; s/"$//' | while IFS= read -r x; do grep -q -E "^(#+ |\*\*|- \*\*)$x" "$CORE" || echo "$x"; done)"
@@ -102,7 +102,8 @@ checks(){
   none "the README gives the size of each skill" "$miss"
   # --- the script and the texts keep their own rules ---
   # A time format %(...)T of printf (bash 4.2) is allowed only on a line with its own guard [ -n "$PT" ]: PT is set for bash 4.2 and later only.
-  miss="$(grep -n -E '\$\{[A-Za-z_0-9]+(,,|\^\^|@[A-Za-z])|declare -A|local -A|mapfile|readarray|wait -n|coproc |\|&|&>>|;;&|;&$|EPOCH(SECONDS|REALTIME)|globstar|lastpipe|read -[a-z]*[Ni] ' "$DD" | cut -c1-60
+  # mapfile (bash 4) is allowed only on a line with its own guard [ "$MF" = 1 ] or [ "$NM" = 1 ]: MF and NM are set only where bash has it.
+  miss="$(sed -E -e 's/^#.*//' -e 's/   # .*$//' -e '/"\$(MF|NM)" = 1 \]/s/mapfile//' -e 's/^MF=0; NM=0; if type mapfile //' "$DD" | grep -n -E '\$\{[A-Za-z_0-9]+(,,|\^\^|@[A-Za-z])|declare -A|local -A|mapfile|readarray|wait -n|coproc |\|&|&>>|;;&|;&$|EPOCH(SECONDS|REALTIME)|globstar|lastpipe|read -[a-z]*[Ni] ' | cut -c1-60
     grep -n -E '%\([^)]*\)T' "$DD" | grep -v -F '[ -n "$PT" ]' | cut -c1-60)"
   none "ddctl uses no syntax that bash 3.2 lacks (a scan, not a run on bash 3.2)" "$miss"
   miss="$(for x in $DOCS; do awk '/^```/{c=!c; next} !c' "$x" | sed 's/`[^`]*`//g' | grep -n -i -E "(^|[^a-z])(don't|doesn't|can't|won't|isn't|aren't|it's|that's|you're|we're|they're|let's)([^a-z]|$)|;" | sed "s|^|$(basename "$x"): |" | cut -c1-70; done)"
@@ -126,6 +127,15 @@ checks(){
   miss="$(for x in $([ ! -d "$P/hooks" ] || echo hook) "agent" "ddctl" "scheduled task" "no network connection"; do grep -q -F "$x" "$LISTING" || echo "$x"; done
       [ "$(sed '/^```/,/^```/d' "$LISTING" | wc -w)" -ge 40 ] || echo "fewer than 40 words"; [ -f "$P/LICENSE" ] || echo "no LICENSE")"
   none "the listing says what the plugin runs, and the plugin has a license" "$miss"
+  # The warning about usage is in each version (the user, 2026-12-25), and it names the features that this version has
+  miss="$(for f in "$LISTING" "$README"; do x="$(grep '^> \*\*Before you use it: some features use a lot more of your plan\.\*\*' "$f")"; [ -n "$x" ] || { echo "${f##*/} has no warning about usage"; continue; }
+      for w in "Long runs" "parallel agents" $(grep -q '^cmd_team()' "$DD" && echo teams) $(grep -q '^cmd_turbo()' "$DD" && echo Turbo) "raise your usage dramatically" "does not suit every project"; do case "$x" in *"$w"*) ;; *) echo "${f##*/}: the warning does not name $w";; esac; done; done)"
+  none "the listing and the guide warn about usage, and name each costly feature" "$miss"
+  miss="$(for f in "$LISTING" "$README" "$P/NOTICE.md" "$P/.claude-plugin/plugin.json"; do grep -q 'rsilverblood' "$f" || echo "${f##*/} does not name the author"; done; grep -rn 'Copyright (C) 2026' "$P" --include=*.md | grep -v 'Copyright (C) 2026 rsilverblood' | cut -c1-90)"
+  none "each file names the author in one way" "$miss"
+  # The functions of ddctl stand in the order in which commands need them: an early exit before a function that a command can reach would break that command
+  if [ -f "$HERE/order.py" ] && command -v python3 >/dev/null; then miss="$(python3 "$HERE/order.py" "$DD" --check 2>&1 | grep 'is defined after')"; else miss="order.py or python3 is missing"; fi
+  none "no command of ddctl ends before a function that it can reach" "$miss"
 }
 
 if [ "$PROVE" = 0 ]; then echo "SELF-CHECK of $P"; checks; echo "RESULT: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]; exit; fi
@@ -147,9 +157,9 @@ each setting of ddctl has a row in the README ~~ GUIDE.md ~~ /^| `stale_days` /d
 each setting of ddctl has a row in the protocol skill ~~ skills/durable-dispatch/references/preferences.md ~~ /^| `route_min_files` /d
 each setting in the tables of the README and the protocol skill is a setting of ddctl ~~ GUIDE.md ~~ s/^| `stale_days` /| `stale_weeks` /
 each default in the README is the default of ddctl ~~ GUIDE.md ~~ s/^| `stale_days` | 3 |/| `stale_days` | 5 |/
-each kind of index line is in ddctl and in the table of the core skill ~~ skills/durable-dispatch/SKILL.md ~~ s/`PURGE_ASK`/`PURGE-ASK`/
+each kind of index line is in ddctl and in the table of index-lines.md ~~ skills/durable-dispatch/references/index-lines.md ~~ s/`PURGE_ASK`/`PURGE-ASK`/
 each line of ddctl monitor is in ddctl and has a row in the long-run reference ~~ skills/durable-dispatch/references/long-runs.md ~~ /^| `WATCHDOG_STALE` |/d
-each result event of ddctl has a row in the core skill ~~ skills/durable-dispatch/SKILL.md ~~ /^| `CORRECTION` |/d
+each result event of ddctl has a row in results.md ~~ skills/durable-dispatch/references/results.md ~~ /^| `CORRECTION` |/d
 each exit code of ddctl is in the list of SKILL.md ~~ skills/durable-dispatch/SKILL.md ~~ s/, 7 a time limit is reached/, a time limit is reached/
 each part of SKILL.md that another text cites exists ~~ skills/durable-dispatch/SKILL.md ~~ s/^## Waits$/## Pauses/
 each section of protocol.md that another text cites exists ~~ skills/durable-dispatch/references/protocol.md ~~ s/^## 9\. /## 19. /
@@ -160,6 +170,7 @@ the README gives the number of broken copies in mutate.sh ~~ GUIDE.md ~~ s/# [0-
 the install reference gives the number of broken copies in mutate.sh ~~ skills/durable-dispatch/references/install.md ~~ s/breaks [0-9]* copies/breaks 5 copies/
 the README gives the size of each skill ~~ GUIDE.md ~~ s/^\(| `references\/protocol.md` | .* | about \)[0-9]* KB/\1999 KB/
 ddctl uses no syntax that bash 3.2 lacks (a scan, not a run on bash 3.2) ~~ skills/durable-dispatch/scripts/ddctl ~~ $s/$/\nlower(){ echo "${1,,}"; }/
+ddctl uses no syntax that bash 3.2 lacks (a scan, not a run on bash 3.2) ~~ skills/durable-dispatch/scripts/ddctl ~~ $s/$/\nrows2(){ mapfile -t X < "$1"; }/
 ddctl uses no syntax that bash 3.2 lacks (a scan, not a run on bash 3.2) ~~ skills/durable-dispatch/scripts/ddctl ~~ $s/$/\nclock2(){ printf -v CLK '%(%s)T' -1; }/
 the skills and the README hold no contraction and no semicolon outside code ~~ GUIDE.md ~~ $s/$/ It doesn't matter./
 each ddctl example in the skills and the README runs without a usage error ~~ GUIDE.md ~~ $s/$/ Run `ddctl claim <id> <job>` now./
@@ -170,8 +181,16 @@ the listing names the version of the plugin ~~ README.md ~~ s/^Version [0-9][0-9
 the listing gives the number of settings and the defaults that the README gives ~~ README.md ~~ s/^| `mode` | eco |/| `mode` | fast |/
 the listing gives the number of settings and the defaults that the README gives ~~ README.md ~~ s/holds [0-9]* settings/holds 7 settings/
 the listing says what the plugin runs, and the plugin has a license ~~ README.md ~~ s/no network connection/a network connection/
+the listing and the guide warn about usage, and name each costly feature ~~ README.md ~~ s/^> \*\*Before you use it:.*/> Use it./
+the listing and the guide warn about usage, and name each costly feature ~~ GUIDE.md ~~ s/teams of chats and Turbo Mode can raise/teams of chats can raise/
+each file names the author in one way ~~ NOTICE.md ~~ s/^Copyright (C) 2026 rsilverblood/Copyright (C) 2026 Somebody/
+no command of ddctl ends before a function that it can reach ~~ skills/durable-dispatch/scripts/ddctl ~~ /^bytes_of(){/,/^}/{H;d};$G
 DEFECTS_END
 )"
+# Each planted defect goes on record before it exists (rule for deliberate faults, 2026-12-26). It exists only in a copy in a temporary folder
+FAULTS="${FAULTS:-$HERE/FAULTS.csv}"; mapfile -t fl < <(printf '%s\n' "$DEFECTS" | awk -F' ~~ ' 'NF>=3{print $2}' | sort -u | sed "s|^|$P/|")
+n="$(printf '%s\n' "$DEFECTS" | awk -F' ~~ ' 'NF>=3{ f=$2; sub(/.*\//,"",f); p=$3; for(i=4;i<=NF;i++) p=p " ~~ " $i; print "the plugin disagrees with itself ~~ " $1 " ~~ " f " ~~ sed: " p " ~~ (the result of that sed program)" }' | perl "$HERE/faultlog.pl" "$FAULTS" "selfcheck.sh --prove" "prove that the named check can fail" "a new folder ddself.* in the temporary folder, deleted at the end" "${fl[@]}")" || { echo "selfcheck.sh: refusing: the record of the planted defects was not written to $FAULTS" >&2; exit 2; }
+echo "RECORD: ${n%% *} deliberate defects are on record in $FAULTS, before the first one is planted"
 W="$(mktemp -d "${TMPDIR:-/tmp}/ddself.XXXXXX")" || exit 2; trap 'rm -rf -- "$W"' EXIT
 clean="$(bash "$0" "$P")"; printf '%s\n' "$clean" | tail -n 1 | grep -q ', 0 failed$' || { echo "the plugin must pass the self-check first:"; printf '%s\n' "$clean" | grep FAIL; exit 1; }
 total="$(printf '%s\n' "$clean" | grep -c '^  ok   ')"; n=0; caught=0
@@ -183,6 +202,7 @@ while IFS= read -r l; do [ -n "$l" ] || continue; n=$((n+1)); name="${l%% ~~ *}"
 done <<< "$DEFECTS"
 missing="$(printf '%s\n' "$clean" | sed -n 's/^  ok   //p' | while IFS= read -r c; do printf '%s\n' "$DEFECTS" | grep -q -F "$c ~~ " || echo "$c"; done)"
 [ -z "$missing" ] || { echo "checks with no planted defect:"; printf '%s\n' "$missing" | sed 's/^/  /'; }
+rm -rf -- "$W"; [ -e "$W" ] || printf '%s\n' "selfcheck-$(date -u +%Y%m%d%H%M%S),REMOVED,$(date -u +%Y-%m-%dT%H:%M:%SZ),,selfcheck.sh --prove,,,,,,each copy with a planted defect is deleted: $caught of $n were caught,,," >> "$FAULTS"; perl "$HERE/faultlog.pl" --xlsx "$FAULTS"
 echo "PROVE: $caught of $n planted defects caught by their named checks. The self-check has $total checks."
 # A check can have more than one planted defect. The list of checks with no planted defect must be empty
 [ "$caught" -eq "$n" ] && [ "$n" -ge "$total" ] && [ -z "$missing" ]

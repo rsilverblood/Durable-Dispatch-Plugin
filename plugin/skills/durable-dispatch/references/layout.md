@@ -23,6 +23,8 @@ Durable-Dispatch/
     │                   scratch/, PROGRESS.md, LEASE, MANIFEST.txt, RESULT.md, backup/, removed/
     ├── snapshots/      restore points: of `keep`, of small work with records, and of the files before an undo
     ├── UNDO.log        the changes that an undo took back
+    ├── links/          PERMISSIONS that this project gives to other projects (`ddctl link`), messages to them, and what was read of theirs. `from/` holds copies from other projects
+    ├── team/           a team of chats (`ddctl team`): TEAM, BEAT, SEEN, and chats/<holder>/ with speak.md, ack.md and JOINED
     └── archive/YYYY-MM/<job>/
 ```
 

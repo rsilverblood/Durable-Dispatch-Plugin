@@ -1,0 +1,28 @@
+name: Something went wrong
+description: Lost work, a wrong change, or a step that did not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Issues are public. Do not paste passwords, keys, private files or names of other people."
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: "One or two sentences. What did you ask for, and what did you get?"}
+    validations: {required: true}
+  - type: textarea
+    id: line
+    attributes: {label: The line that Claude or the script printed, description: "For example a line with TEAM_STOP, RUN_LIMIT or refusing. Take out file names that are private.", render: text}
+  - type: dropdown
+    id: lost
+    attributes: {label: "Was work lost?", options: ["No", "Yes", "I do not know"]}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Version of the plugin, description: "Ask Claude: Which version of Durable Dispatch is installed?", placeholder: "2.2.0"}
+    validations: {required: true}
+  - type: dropdown
+    id: system
+    attributes: {label: Computer, options: ["Windows 11", "Windows 10", "macOS", "Linux", "Other"]}
+  - type: dropdown
+    id: plan
+    attributes: {label: Claude plan, options: ["Pro", "Max", "Ultra", "Team", "Enterprise", "Free", "I do not want to say"]}

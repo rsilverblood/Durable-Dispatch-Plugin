@@ -148,8 +148,31 @@ for n in 10 50 200; do
 done
 timeit "usage (all projects)" ":" "c usage"
 
+head_row "A team of chats (1.24.0): 1 master, 4 chats, open jobs"
+for n in 10 50 200; do
+  pid="t$n"; mkdir -p "$BASE/home/code/$pid"; echo "# $pid" > "$BASE/home/code/$pid/README.md"; c init "$pid" "$BASE/home/code/$pid" >/dev/null; c task "$pid" start linked-m 600 "a team" >/dev/null
+  for k in $(seq "$n"); do c ticket "$pid" "$(jn $((7000+k)) o)" --issuer linked-m >/dev/null; done
+  c team "$pid" need none "a benchmark" --holder linked-m >/dev/null; c team "$pid" start --asked "a benchmark" --judge go "a benchmark" --verify auto --chats 4 --holder linked-m >/dev/null 2>&1 || { sed -i 's/^team_verify_plan:.*/team_verify_plan: false/' "$ROOT/PREFERENCES.md"; c team "$pid" start --asked "a benchmark" --chats 4 --holder linked-m >/dev/null; }; for k in 1 2 3 4; do c team "$pid" join --holder "linked-w$k" >/dev/null; done
+  timeit "team wait of a chat, until it has the job list ($n jobs)" ":" "c team $pid wait --holder linked-w3"
+  timeit "claim in a team ($n jobs)" ":" "c claim $pid \$(jn \$((7000+(IT-1)%$n+1)) o) linked-w1 600"
+done
+timeit "team show (200 jobs)" ":" "c team t200 show"
+timeit "team say" ":" "c team t10 say linked-w1 \"message \$IT\" --holder linked-m"
+timeit "team inbox ($R messages)" ":" "c team t10 inbox --holder linked-w1"
+timeit "team ack" ":" "c team t10 ack linked-m 1 --holder linked-w1"
+c ticket t10 "$(jn 7900 o)" --issuer linked-m >/dev/null; c claim t10 "$(jn 7900 o)" linked-w2 600 >/dev/null
+timeit "step of a chat in a team" ":" "c step t10 $(jn 7900 o) \"part \$IT\" --holder linked-w2"
+timeit "step of the master in a team" ":" "c step t10 \"run the next part \$IT now\" --holder linked-m"
+
+head_row "Permissions between projects (1.24.0)"
+c init web "$BASE/home/code/s10" >/dev/null; c link app allow web read --file src --holder linked-m >/dev/null; c link app allow web read --file src --file README.md --holder linked-m >/dev/null
+timeit "link say" ":" "c link web say app \"message \$IT\" --holder linked-w1"
+timeit "link inbox ($R messages)" ":" "c link app inbox --holder linked-m"
+timeit "link get, 1 file" ":" "c link web get app '$PROJ' src/parser.py --holder linked-w1"
+timeit "link show" ":" "c link app show"
+
 head_row "Parts of ddctl, timed inside one process (per call)"
-src="$BASE/ddctl-functions.sh"; sed -n '1,/^CMD="\${1:-help}"/p' "$DD" | sed '$d' > "$src"
+src="$BASE/ddctl-functions.sh"; sed -e '/^CMD="\${1:-help}"/d' -e '/^case "\$CMD" in .*exit;; esac$/d' -e '/^case "\$CMD" in help|/,/^  exit;; esac$/d' -e '/^case "\$CMD" in$/,$d' "$DD" > "$src"
 J1="$(jn 5001 q)"; JP=s200; echo x > "$BASE/small.txt"
 cat > "$BASE/funcs.sh" <<EOF
 set -u; . "$src"; DD_ROOT="$ROOT"; find_root
@@ -171,3 +194,10 @@ fb "cmd_nonce (random source)" 50 cmd_nonce
 fb "prefs_check (PREFERENCES.md)" 20 prefs_check "$ROOT/PREFERENCES.md"
 fb "prefs_render (PREFERENCES.md)" 20 prefs_render "$ROOT/PREFERENCES.md"
 fb "index_one (200 jobs)" 2 index_one "$ROOT/projects/s200/"
+fb "team_read (a live team)" 100 team_read t10
+fb "team_of (a worker of a chat)" 100 eval 'team_read t10; team_of t10 linked-w4.a'
+fb "team_unread ($R messages)" 20 eval 'team_read t10; team_unread t10 linked-w4'
+fb "team_jobs of a chat (200 open jobs)" 2 eval 'HOLDER=linked-w3; team_read t200; team_jobs t200 chat'
+fb "link_read" 100 link_read app web
+fb "link_unread ($R messages)" 20 link_unread app
+fb "secret_text (one message)" 50 secret_text "a normal message about the parser and its tests"

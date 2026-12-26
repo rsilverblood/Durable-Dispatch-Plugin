@@ -285,6 +285,21 @@ phase2(){
   eq "seal crash, lease expired: INTERRUPTED" "$(DD_NOW=$((T0+7200)) c state app "$S")" INTERRUPTED
   DD_NOW=$((T0+7200)) c claim app "$S" w2 30 >/dev/null; DD_NOW=$((T0+7200)) c seal app "$S" 0 --holder w2 >/dev/null
   eq "a new session finishes and seals with the same nonce" "$(DD_NOW=$((T0+7200)) c state app "$S")" SUBMITTED
+  echo " the quick look for work in a job folder (has_work)"
+  sec
+  reset_world
+  hw(){ # hw NAME WANT CMD: a job with an expired lease and one thing in its folder
+    local j="20261124-1300-hw$((HWN=HWN+1))" jd; DD_NOW=$T0 c ticket app "$j" >/dev/null; jd="$ROOT/projects/app/jobs/$j"; (cd "$jd" && eval "$3"); eq "has_work: $1" "$(DD_NOW=$((T0+7200)) c state app "$j")" "$2"; }
+  local HWN=0
+  hw "an empty job is open" OPEN :
+  hw "a file counts" INTERRUPTED 'echo a > x.txt'
+  hw "a hidden file counts" INTERRUPTED 'echo a > .x'
+  hw "a file two folders deep counts" INTERRUPTED 'mkdir -p files/a; echo a > files/a/x.txt'
+  hw "an empty folder does not count" OPEN 'mkdir -p files/a'
+  hw "files in backup, removed and scratch do not count" OPEN 'mkdir backup removed scratch; echo a > backup/x; echo a > removed/x; echo a > scratch/x'
+  hw "a plain file named backup does not count" OPEN 'echo a > backup'
+  hw "a leftover temporary file does not count" OPEN 'echo a > LEASE.tmp; echo a > LEASE.tmp.123'
+  hw "a file x.tmp.1a counts" INTERRUPTED 'echo a > x.tmp.1a'
   echo " worker without the link: the parent seals"
   local P=20261124-1100-parent pd2 nn; c ticket app "$P" >/dev/null; pd2="$ROOT/projects/app/jobs/$P"; nn="$(sed -n 's/^Nonce: //p' "$pd2/TICKET.md")"
   mkdir -p "$pd2/files"; echo x > "$pd2/files/x.txt"; echo "NEW - $(h "$pd2/files/x.txt") x.txt" > "$pd2/CHANGES.txt"
@@ -857,7 +872,7 @@ phase6(){
   eq "your values are kept" "$(c prefs | sed -n 's/^plan: //p') $(c prefs | sed -n 's/^mode: //p')" "max20 eco"
   eq "the file has each key one time" "$(grep -c '^mode:' "$pf")$(grep -c '^stale_days:' "$pf")" 11
   eq "a second run adds nothing" "$(c init-root "$ROOT" | grep -c ADDED)" 0
-  eq "prefs prints the value in use for all 29" "$(c prefs | wc -l | tr -d ' ')" 29
+  eq "prefs prints the value in use for all 35" "$(c prefs | wc -l | tr -d ' ')" 35
   has "prefs shows a default" "$(c prefs)" "protected: .env* *.pem *.key *.p12"
   echo " upgrade of an older preferences file (ddctl 1.7.0)"
   printf 'plan: ultra\nprotected: .env* *.pem *.key id_rsa* id_ed25519*   # old comment\nauto_purge_days: off   # old\n' > "$pf"; out="$(c init-root "$ROOT")"
@@ -1029,7 +1044,7 @@ phase7(){
   echo " yield: a planned stop with a handoff package"
   sec
   reset_world; export DD_NOW=$T0
-  for k in "$A" "$B" "$C"; do c ticket app "$k" --goal g --scope s --done true --venue cloud --issuer cloud-x >/dev/null; done
+  for k in "$A" "$B" "$C"; do c ticket app "$k" --goal g --scope "files of $k" --done true --venue cloud --issuer cloud-x >/dev/null; done
   c claim app "$A" cloud-w 30 >/dev/null; d="$ROOT/projects/app/jobs/$A"; mkdir -p "$d/files"; echo half > "$d/files/half.txt"
   has "yield records the next step" "$(c yield app "$A" "write CHANGES.txt for files/half.txt, then seal" --holder cloud-w)" "YIELDED $A"
   eq "a yielded job is YIELDED, not INTERRUPTED" "$(c state app "$A")" YIELDED
@@ -1093,7 +1108,7 @@ phase7(){
   check "a ## line is ddctl's: your edit there goes" test -z "$(grep -x '## my edit of the help' "$pf")"
   eq "an old ddctl comment on a value line goes" "$(grep '^stale_days:' "$pf")" "stale_days: 3"
   o="$(grep -E '^[a-z_]+:' "$pf" | sed 's/:.*//' | tr '\n' ' ')"
-  has "a missing setting goes after the one before it in the list" "$o" "plan fable opus_effort mode max_workers resume_prompt"
+  has "a missing setting goes after the one before it in the list" "$o" "plan fable opus_effort mode max_workers team_max_chats team_default_chats team_verify_plan ask_priorities help_line resume_prompt"
   has "the new settings sit after checkpoint_minutes" "$o" "checkpoint_minutes agent_max_idle_timeout agent_max_running_timeout stale_days"
   cp "$pf" "$SIM/p1"; out="$(c init-root "$ROOT")"; check "a second run changes nothing" cmp -s "$pf" "$SIM/p1"; lacks "and says nothing changed" "$out" "UPDATED"
   sed -i 's/^agent_max_idle_timeout:.*/agent_max_idle_timeout: 10m30s/' "$pf"; printf '\nmdoe: eco\nmode: eco\n  stale_days: 9\n' >> "$pf"
@@ -1247,7 +1262,7 @@ phase8(){
   out="$(c init-root "$ROOT")"
   has "init-root says which old line it took out, with the old value" "$out" "REMOVED connector_edits (was: never): no setting since ddctl 1.15.0"
   eq "init-root takes out each of the 8 old lines" "$(grep -c -E '^(exceed_max_workers|mode_type|worker_wait_minutes|worker_wait_seconds|resume_ask_percent|agent_last_step_margin|connector_edits|test_sessions):' "$pf")" 0
-  eq "the settings file has 29 settings after the update" "$(grep -c -E '^[a-z_]+:' "$pf")" 29
+  eq "the settings file has 35 settings after the update" "$(grep -c -E '^[a-z_]+:' "$pf")" 35
   has "each line that init-root took out is in the settings log" "$(cat "$ROOT/PREFERENCES-LOG.md")" "REMOVED mode_type (was: static_mode): no setting since ddctl 1.15.0"
   eq "an old test_sessions: ask makes test_sessions_max 0" "$(sed -n 's/^test_sessions_max: *\([0-9]*\).*/\1/p' "$pf")" 0
   has "init-root says that test_sessions_max is 0 now" "$out" "CHANGED test_sessions_max: 0 (off), because test_sessions was ask"
@@ -1273,7 +1288,8 @@ phase8(){
   eq "nothing outside the root and project changed" "$(outside_hash)" "$OUT0"
   unset DD_NOW
 }
-auto_lib(){ sed '/^CMD="\${1:-help}"/,$d' "$DDCTL" > "$SIM/ddlib.sh"; }   # the functions of ddctl, without its command line
+fn_lib(){ sed -e '/^CMD="\${1:-help}"/d' -e '/^case "\$CMD" in .*exit;; esac$/d' -e '/^case "\$CMD" in help|/,/^  exit;; esac$/d' -e '/^case "\$CMD" in$/,$d' "$1" > "$2"; }   # fn_lib DDCTL OUT: the functions of ddctl, with no command that runs
+auto_lib(){ fn_lib "$DDCTL" "$SIM/ddlib.sh"; }
 phase9(){
   echo "PHASE 9: forced claims, four settings, setting classes, automatic records (ddctl 1.12.0)"
   local K=20261128-1029-force L d out rc pre pf al lg k v n M=zqxmarker77 lim
@@ -1347,7 +1363,7 @@ phase9(){
   refuse "tokens add refuses a number that is not whole" c tokens app add 12x --holder linked-a
   echo " setting classes"
   out="$(c prefs --classes)"
-  eq "prefs --classes prints 29 lines" "$(printf '%s\n' "$out" | grep -c .)" 29
+  eq "prefs --classes prints 35 lines" "$(printf '%s\n' "$out" | grep -c .)" 35
   eq "each class is enforced or signaled" "$(printf '%s\n' "$out" | awk '$2 != "enforced" && $2 != "signaled" || NF != 2' | head -n 1)" ""
   eq "prefs --classes names each setting of prefs" "$(printf '%s\n' "$out" | cut -d' ' -f1 | tr '\n' ' ')" "$(c prefs | cut -d: -f1 | tr '\n' ' ')"
   eq "six settings have the class that the code proves" "$(printf '%s\n' "$out" | grep -E '^(project_deletes|worker_token_limit|test_sessions_max|plan|agent_max_running_timeout|resume_prompt) ' | tr '\n' ' ')" "plan signaled resume_prompt signaled agent_max_running_timeout signaled project_deletes enforced test_sessions_max enforced worker_token_limit enforced "
@@ -1627,6 +1643,11 @@ phase12(){
   refuse "a ticket with a missing parent is refused" c ticket app 20261128-1330-d --parent 20261128-0000-missing
   refuse "a ticket that supersedes a missing job is refused" c ticket app 20261128-1330-d --supersedes 20261128-0000-missing
   check "a ticket with depends none is allowed" c ticket app 20261128-1330-d --depends none --parent none
+  c ticket app 20261128-1331-e --depends "$B" --depends "$C" >/dev/null 2>&1; eq "a ticket keeps each --depends" "$(sed -n 's/^Depends on: //p' "$ROOT/projects/app/jobs/20261128-1331-e/TICKET.md")" "$B $C"
+  c ticket app 20261128-1332-f --depends "$B, $C" >/dev/null 2>&1; eq "a ticket takes a list of dependencies" "$(sed -n 's/^Depends on: //p' "$ROOT/projects/app/jobs/20261128-1332-f/TICKET.md")" "$B $C"
+  refuse "one missing job in a list of dependencies refuses the ticket" c ticket app 20261128-1333-g --depends "$B 20261128-0000-missing"
+  refuse "a job cannot depend on itself" c ticket app 20261128-1333-g --depends 20261128-1333-g
+  refuse "an option that is given two times is refused" c ticket app 20261128-1333-g --goal one --goal two
   C=20261128-1340-e; NOSEAL=1 job5 "$C" "NEW notes/c.txt c"
   out="$(c seal app "$C" 1 --holder cloud-w 2>&1)"; rc=$?
   eq "seal 1 with no reason is refused with exit 2" "$rc" 2
@@ -1778,9 +1799,9 @@ phase13(){
   printf 'agent_max_running_timeout: 6*\n' > "$ROOT/PREFERENCES.md"; mkdir -p "$G"; : > "$G/agent_max_running_timeout: 600"
   has "a star in a setting is not replaced by a file name" "$(cd "$G" && DD_NOW=$((t+120)) c step app "one more step" --holder linked-s 2>&1)" "/1h00m00s"
   reset_world
-  eq "route prints the default cutoffs" "$(c route)" "route=conditions min_tool_calls=10 min_files=5 linked_apply=ask"
+  eq "route prints the default cutoffs" "$(c route)" "route=conditions min_tool_calls=10 min_files=5 linked_apply=ask ask_priorities=true help_line=true"
   c prefs set route_min_tool_calls 25 >/dev/null; c prefs set route_min_files 8 >/dev/null; c prefs set route always >/dev/null
-  eq "route prints the cutoffs of the user" "$(c route)" "route=always min_tool_calls=25 min_files=8 linked_apply=ask"
+  eq "route prints the cutoffs of the user" "$(c route)" "route=always min_tool_calls=25 min_files=8 linked_apply=ask ask_priorities=true help_line=true"
   c prefs set linked_apply auto >/dev/null
   has "route prints the linked_apply value of the user" "$(c route)" "linked_apply=auto"
   refuse "a route value that is not an option is refused" c prefs set route sometimes
@@ -1788,7 +1809,28 @@ phase13(){
   refuse "a cutoff above 1000 files is refused" c prefs set route_min_files 1001
   refuse "route takes no extra word" c route extra
   printf 'route_min_tool_calls: many\nroute_min_files: 0\nroute: perhaps\n' > "$ROOT/PREFERENCES.md"
-  eq "values in the file that ddctl cannot use count as the defaults" "$(c route)" "route=conditions min_tool_calls=10 min_files=5 linked_apply=ask"
+  eq "values in the file that ddctl cannot use count as the defaults" "$(c route)" "route=conditions min_tool_calls=10 min_files=5 linked_apply=ask ask_priorities=true help_line=true"
+  echo " part 2: the priorities of the chat, and the choices of the user"
+  local o DP='PRIORITIES_DUE: ask the user what matters most in this chat'; reset_world; pd="$ROOT/projects/app"; n(){ printf '%s\n' "$1" | grep -c "^$2"; }
+  export DD_NOW=$t; out="$(c task app start linked-p 600 "a website")"; has "a new task asks for the priorities of the user" "$out" "$DP"; has "the line names the command for the answer" "$out" 'ddctl task app priorities "1 FIRST; 2 SECOND" --holder linked-p'
+  refuse "priorities with no text are refused" c task app priorities "  " --holder linked-p; refuse "priorities need the name of the chat" c task app priorities "1 speed"
+  c task app priorities "1 speed" --holder linked-q >/dev/null 2>&1; eq "another chat does not set the priorities (exit 4)" "$?" 4
+  eq "the priorities are recorded" "$(c task app priorities "1 quality; 2 low usage" --holder linked-p | head -n 1)" "TASK PRIORITIES"; has "task show prints the priorities" "$(c task app show)" "priorities: 1 quality; 2 low usage (2026-"
+  has "the log has the priorities" "$(cat "$pd/LOG.md")" "PRIORITIES by linked-p: 1 quality; 2 low usage"
+  out="$(c task app take linked-p 600)"; eq "the same chat reads its priorities again, and does not ask again" "$(n "$out" "PRIORITIES: 1 quality; 2 low usage (") $(n "$out" PRIORITIES_DUE)" "1 0"
+  c task app priorities "1 done today" --holder linked-p >/dev/null; out="$(c task app take linked-p 600)"; eq "the newest priorities count" "$(n "$out" "PRIORITIES: ") $(n "$out" "PRIORITIES: 1 done today (")" "1 1"
+  refuse "a choice with no text is refused" c task app decision "" --holder linked-p; c task app decision "Pages: one file" --holder linked-q >/dev/null 2>&1; eq "another chat records no choice (exit 4)" "$?" 4
+  c task app decision "Pages: one file for each page, because it is easy to change" --holder linked-p >/dev/null; c task app decision "Colors: green" --holder linked-p >/dev/null
+  out="$(c task app take linked-p 600)"; eq "a take prints each choice of the user" "$(n "$out" "decision: ")" 2; has "task show prints the choices" "$(c task app show)" "decision: Pages: one file for each page, because it is easy to change"
+  o="$(DD_NOW=$((t+99999)) c index app)"; eq "the index does not count a choice as a dead end" "$(n "$o" "INTERRUPTED_TASK app: a website") $(printf '%s' "$o" | grep -c 'ruled out')" "1 0"
+  has "the log has the choice" "$(cat "$pd/LOG.md")" "DECISION by linked-p: Colors: green"
+  out="$(c task app start linked-p 600 "a website" 2>&1)"; eq "a start of the same task reads the priorities and the choices" "$(n "$out" "PRIORITIES: 1 done today") $(n "$out" "decision: ")" "1 2"; c task app start linked-p 600 "the shop" >/dev/null; out="$(c task app show)"; eq "a new task of the same chat keeps the priorities and drops the old choices" "$(n "$out" "priorities: 1 done today") $(n "$out" "decision: ")" "1 0"
+  c task app done --holder linked-p >/dev/null; out="$(c task app start linked-r 600 "the shop 2")"; eq "a new task of another chat asks again" "$(n "$out" "PRIORITIES: ") $(n "$out" "$DP")" "0 1"
+  c task app priorities "1 looks" --holder linked-r >/dev/null; c task app pause x >/dev/null; out="$(c task app take linked-t 600)"; eq "a chat that continues the task sees the old priorities, and asks" "$(n "$out" "PRIORITIES: 1 looks (") $(n "$out" "$DP")" "1 1"
+  c prefs set ask_priorities FALSE >/dev/null; eq "with false, no task asks" "$(c task app take linked-t 600 | grep -c PRIORITIES_DUE) $(c route | sed 's/ help_line=.*//; s/.* //')" "0 ask_priorities=false"
+  c prefs set ask_priorities auto >/dev/null; eq "with auto, ddctl leaves the question to Claude" "$(c task app take linked-t 600 | grep -c PRIORITIES_DUE) $(c route | sed 's/ help_line=.*//; s/.* //')" "0 ask_priorities=auto"
+  refuse "ask_priorities takes true, false or auto" c prefs set ask_priorities often; sed -i 's/^ask_priorities:.*/ask_priorities: perhaps/' "$ROOT/PREFERENCES.md"; eq "a value that ddctl cannot use counts as true" "$(c task app take linked-t 600 | grep -c PRIORITIES_DUE) $(c route | sed 's/ help_line=.*//; s/.* //')" "1 ask_priorities=true"
+  unset DD_NOW
   eq "nothing outside the root and project changed in phase 13" "$(outside_hash)" "$OUT0"
 }
 phase14(){
@@ -1957,7 +1999,7 @@ phase14(){
   refuse "a second init with the id of a project is refused" c init app "$HOMEX/code/other"
   eq "a refused second init leaves the record of the project as it was" "$(h "$pd/PROJECT.md")" "$nm"
   # Harm 97: two settings that work against each other
-  c prefs set real_world_results off >/dev/null; c prefs set results_reading ask >/dev/null
+  mkdir -p "$ROOT/real-world-results"; echo "- entry" > "$ROOT/real-world-results/chat-old.md"; c prefs set real_world_results off >/dev/null; c prefs set results_reading ask >/dev/null
   has "prefs --check notes results_reading ask with real_world_results off" "$(c prefs --check 2>&1)" "NOTE real_world_results is off"
   # Harm 94: marks that an editor on Windows can put into the settings file
   { printf '\xef\xbb\xbfmode: fast\r\n'; printf 'max_workers:\t2\r\n'; printf 'stale_days: \xe2\x80\x9c9\xe2\x80\x9d\r\n'; } > "$ROOT/PREFERENCES.md"; out="$(c prefs --check 2>&1)"
@@ -1967,7 +2009,7 @@ phase14(){
   # Harm 109: no settings file
   rm -f "$ROOT/PREFERENCES.md"
   has "prefs --check says that there is no settings file" "$(c prefs --check 2>&1)" "there is no PREFERENCES.md"
-  has "with no settings file, route gives the careful defaults" "$(c route 2>/dev/null)" "route=conditions min_tool_calls=10 min_files=5 linked_apply=ask"
+  has "with no settings file, route gives the careful defaults" "$(c route 2>/dev/null)" "route=conditions min_tool_calls=10 min_files=5 linked_apply=ask ask_priorities=true"
   # Harm 114: a root with a space, a letter outside ASCII and a link in its path
   local R2="$HOMEX/code/my r"$'\xc3\xa4'"ume/Durable-Dispatch" cw="$HOMEX/code/cwd"; mkdir -p "$cw" "${R2%/*}"
   (cd "$cw" && DD_ROOT="$R2" bash "$DDCTL" init-root "$R2" >/dev/null 2>&1 && DD_ROOT="$R2" bash "$DDCTL" init app2 "$PROJ" >/dev/null 2>&1 && DD_ROOT="$R2" bash "$DDCTL" ticket app2 "$JA" >/dev/null 2>&1)
@@ -1990,10 +2032,10 @@ phase14(){
 }
 phase15(){
   echo "PHASE 15: the pin file, a settings file with no read right, and a project folder with no write right"
-  local pd out d n k tp TT PH J15=20261124-2000-p JS=20261124-2001-s JB=20261124-2002-b JO=20261124-2003-o UDD shim prog
+  local pd out d n k tp TT PH J15=20261124-2000-p JS=20261124-2001-s JB=20261124-2002-b JO=20261124-2003-o UDD shim prog F15 v15 k15 x
   # pinned CMD...: the files that file number 7 held open while the ddctl command ran, as seen by the programs that it started
   pinned(){ : > "$SIM/pinlog"; PINLOG="$SIM/pinlog" PATH="$SIM/pinshim:$PATH" c "$@" >/dev/null 2>&1; LC_ALL=C sort -u "$SIM/pinlog" | tr '\n' ' '; }
-  make_pinshim(){ mkdir -p "$SIM/pinshim"; for prog in find du grep sed sort cat awk tr cut date sha256sum cp mv basename wc head tail; do shim="$(command -v "$prog")" || continue
+  make_pinshim(){ mkdir -p "$SIM/pinshim"; for prog in git find du grep sed sort cat awk tr cut date sha256sum cp mv basename wc head tail; do shim="$(command -v "$prog")" || continue
     printf '#!/bin/bash\nt="$(readlink /proc/self/fd/7 2>/dev/null)"; [ -z "$t" ] || echo "$t" >> "$PINLOG"\nexec %s "$@"\n' "$shim" > "$SIM/pinshim/$prog"; done; chmod +x "$SIM/pinshim"/*; }
   # Root ignores the rights of a file, so the checks on rights run as a user with no special rights. asu CMD... runs one command
   # as that user. to_user gives the whole world to that user: after it, only cu (ddctl as that user) and asu touch the world.
@@ -2016,14 +2058,17 @@ phase15(){
   has "finish holds the pin file open" "$(pinned finish app "$J15" 0 APPLIED --holder desktop-a)" "projects/app/jobs/.pin"
   c apply app "$JB" "$PROJ" --holder desktop-a >/dev/null
   has "rollback holds the pin file open" "$(pinned rollback app "$JB" "$PROJ" --holder desktop-a)" "projects/app/jobs/.pin"
-  has "recover holds the pin file open" "$(pinned recover app "$JB" "$PROJ")" "projects/app/jobs/.pin"
+  # recover reads the record of the project with no program (ddctl 1.25.0), so it needs a job whose apply stopped: then it reads the files too
+  k=20261124-2009-stop; make_new_job "$k" "$DD_NOW"; DD_CRASH_AT=apply:after-backup c apply app "$k" "$PROJ" --holder desktop-a >/dev/null 2>&1
+  has "recover holds the pin file open" "$(DD_NOW=$((DD_NOW + 99999)) pinned recover app "$k" "$PROJ" --fix)" "projects/app/jobs/.pin"
   has "archive holds the pin file open" "$(pinned archive app)" "projects/app/jobs/.pin"
   has "purge holds the pin file open" "$(pinned purge app --all --dry-run)" "projects/app/jobs/.pin"
   has "usage holds the pin file of a project open" "$(pinned usage)" "projects/app/jobs/.pin"
   mkdir -p "$HOMEX/code/lib"; echo l > "$HOMEX/code/lib/l.txt"; c init lib "$HOMEX/code/lib" >/dev/null
   out="$(pinned index)"; n=0; case "$out" in *"projects/app/jobs/.pin"*) n=$((n+1));; esac; case "$out" in *"projects/lib/jobs/.pin"*) n=$((n+1));; esac
   eq "index holds the pin file of each project open in its turn" "$n" 2
-  lacks "a small command (log) opens no pin file: it has no gain from one" "$(pinned log app "a line")" ".pin"
+  # log and ticket start no program that could show the open file (since 1.25.0). snapshot starts cp and sha256sum
+  lacks "a small command (snapshot) opens no pin file: it has no gain from one" "$(pinned snapshot app "$PROJ" README.md)" ".pin"
   rm -f "$pd/jobs/.pin"
   eq "a project with no pin file works as before, with no error line" "$(c state app 2>&1 >/dev/null)" ""
   ln -s "$HOMEX/pin-target.txt" "$pd/jobs/.pin"; c init-root "$ROOT" >/dev/null 2>&1; c init-root "$ROOT" >/dev/null 2>&1
@@ -2057,6 +2102,51 @@ phase15(){
   eq "after all that, the settings file with no read right has the text that it had" "$(h "$ROOT/PREFERENCES.md")" "$PH"
   eq "phase 15, part 2: nothing outside the root and project changed" "$(outside_hash)" "$OUT0"
   sec
+  # a settings file or a record that a person or an editor damaged
+  reset_world; export DD_NOW=$((T0+100)); pd="$ROOT/projects/app"; F15="$ROOT/PREFERENCES.md"
+  c prefs set linked_apply never >/dev/null; c prefs set mode fast >/dev/null; make_job "$J15"; cp "$F15" "$SIM/good15"
+  sed 's/./&@/g' "$SIM/good15" | tr '@' '\000' > "$F15"; PH="$(h "$F15")"
+  has "a settings file saved as UTF-16: ddctl still reads the settings of the user" "$(c route 2>&1)" "linked_apply=never"
+  has "a settings file saved as UTF-16: prefs --check says it and tells the user to save it as UTF-8" "$(c prefs --check 2>&1)" "UTF16: PREFERENCES.md is not saved as UTF-8"
+  has "a settings file saved as UTF-16: init-root says that it left the file as it is" "$(c init-root "$ROOT" 2>&1)" "CHECK UTF16"
+  has "a settings file saved as UTF-16: prefs set changes nothing" "$(c prefs set mode eco 2>&1)" "Nothing changed. Save the file as UTF-8"
+  eq "a settings file saved as UTF-16 has the bytes that it had" "$(h "$F15")" "$PH"
+  head -c 5000 /dev/zero > "$F15"; PH="$(h "$F15")"
+  has "a settings file full of NUL bytes: index says that ddctl can read no setting" "$(c index app 2>/dev/null)" "PREFS: PREFERENCES.md has no setting that ddctl can read"
+  has "a settings file full of NUL bytes: apply stops, because the limits of the user are not known" "$(c apply app "$J15" "$PROJ" --holder desktop-a 2>&1)" "cannot know the limits that you set for apply"
+  has "a settings file full of NUL bytes: init-root says that it left the file as it is" "$(c init-root "$ROOT" 2>&1)" "CHECK NOREAD: PREFERENCES.md has no setting"
+  eq "a settings file full of NUL bytes has the bytes that it had" "$(h "$F15")" "$PH"
+  { cat "$SIM/good15"; yes "mode: normal" | head -n 30000; } > "$F15"
+  has "a settings file of more than 200000 characters: no command hangs, and a note says that the defaults count" "$(DD_ROOT="$ROOT" timeout 10 bash "$DDCTL" route 2>&1)" "has more than 200000 characters, so ddctl uses the default"
+  rm -f "$F15"; mkdir "$F15"
+  has "a folder with the name of the settings file: prefs --check says it" "$(c prefs --check 2>/dev/null)" "NOREAD: PREFERENCES.md is a folder, not a file"
+  has "a folder with the name of the settings file: accept stops" "$(c accept app "$J15" 2>&1)" "cannot know the limits that you set for accept"
+  rmdir "$F15"; sed -e 's/^linked_apply: .*/linked_apply: NEVER/' -e 's/^ask_priorities: .*/ask_priorities: False   # my note/' -e 's/^protected: .*/protected: MyKeys*/' -e 's/^size_warn: .*/size_warn: 1.5GB/' "$SIM/good15" > "$F15"
+  has "a value in capital letters counts: linked_apply NEVER and ask_priorities False" "$(c route 2>&1)" "linked_apply=never ask_priorities=false"
+  out="$(c prefs 2>&1)"; has "names of files keep their letter case: protected" "$out" "protected: MyKeys*"; has "a size keeps its letter case: size_warn" "$out" "size_warn: 1.5GB"
+  sed 's/^worker_token_limit: .*/worker_token_limit: NONE/' "$SIM/good15" > "$F15"; has "a value in capital letters counts: worker_token_limit NONE" "$(c workers normal --holder linked-a 2>&1)" "limit=none"
+  has "prefs --check takes a value in capital letters" "$(c prefs --check 2>&1)" "OK"
+  for v15 in 2147483648 99999999999; do sed "s/^worker_token_limit: .*/worker_token_limit: $v15/" "$SIM/good15" > "$F15"
+    has "worker_token_limit $v15 is above the largest value: the default counts" "$(c workers normal --holder linked-a 2>&1)" "limit=500000"; done
+  cat "$SIM/good15" > "$F15"
+  c task app start linked-a 60 "work with a damaged record" >/dev/null; c task app next "write the second file" --holder linked-a >/dev/null; c task app ruled-out "way one: it fails" --holder linked-a >/dev/null
+  sed 's/$/\r/' "$pd/TASK" > "$SIM/x15"; cat "$SIM/x15" > "$pd/TASK"
+  has "a task record with the line ends of Windows: index still shows the task" "$(c index app 2>&1)" "TASK app: active, held by linked-a: work with a damaged record"
+  out="$(c task app show 2>&1)"; lacks "a task record with the line ends of Windows: no carriage return in the output" "$out" "$(printf '\r')"; has "a task record with the line ends of Windows: the dead ends are there" "$out" "way one: it fails"
+  eq "a task record with the line ends of Windows: no empty dead end" "$(printf '%s\n' "$out" | grep -c '^ruled-out: ')" 1
+  echo one > "$PROJ/k15.txt"; c keep "$PROJ" k15.txt >/dev/null 2>&1; k15="$(for x in "$pd"/snapshots/*/; do printf '%s\n' "$x"; done | tail -n 1)"; : > "$k15/KIND"; echo two > "$PROJ/k15.txt"
+  c prefs set linked_apply auto >/dev/null; c undo "$PROJ" --force --holder linked-a >/dev/null 2>&1; eq "undo still works for a restore point whose KIND file is empty" "$(cat "$PROJ/k15.txt")" one
+  printf 'a\0b\n' > "$pd/jobs/$J15/MANIFEST.txt"; out="$(c accept app "$J15" 2>&1)"; has "a seal with NUL bytes is refused" "$out" "REJECT $J15"; lacks "a seal with NUL bytes gives no raw line of the shell" "$out" "null byte"
+  # bash 3.2 (macOS) has no mapfile: ddctl then reads the records line by line, with the same result
+  printf 'enable -n mapfile\n' > "$SIM/no-mapfile"; nomap(){ BASH_ENV="$SIM/no-mapfile" c "$@"; }; c task app take linked-a 60 >/dev/null 2>&1; c step app "part one is done" "write part two" --holder linked-a >/dev/null
+  ! BASH_ENV="$SIM/no-mapfile" bash -c 'type mapfile' >/dev/null 2>&1 || { echo "simulate.sh: the stand-in for bash 3.2 still has mapfile, so its tests prove nothing" >&2; exit 2; }
+  c ticket app "$JS" --scope "k15.txt" >/dev/null; c claim app "$JS" linked-a 60 >/dev/null
+  for k in "index app" "task app show" "state app" "timer app --holder linked-a" "files app"; do eq "with no mapfile (macOS), ddctl $k prints the same" "$(nomap $k 2>&1)" "$(c $k 2>&1)"; done
+  has "with no mapfile (macOS), a step goes on record" "$(nomap step app "part two is done" "write part three" --holder linked-a 2>&1)" "TIMER"; has "with no mapfile (macOS), the next step is there" "$(c task app show)" "next: write part three"
+  sed 's/./&@/g' "$SIM/good15" | tr '@' '\000' > "$F15"; has "with no mapfile (macOS), prefs --check knows a UTF-16 file" "$(nomap prefs --check 2>&1)" "UTF16: PREFERENCES.md is not saved as UTF-8"; cat "$SIM/good15" > "$F15"
+  has "with no mapfile (macOS), another chat still cannot take the task" "$(nomap task app take linked-b 30 2>&1)" "held by linked-a"
+  eq "phase 15, part 2b: nothing outside the root and project changed" "$(outside_hash)" "$OUT0"
+  sec
   reset_world; export DD_NOW=$((T0+100)); pd="$ROOT/projects/app"; TT="$(target_tree)"; make_job "$J15"
   c ticket app "$JB" >/dev/null; d="$pd/jobs/$JB"; mkdir -p "$d/files/docs/sub"; echo n > "$d/files/docs/sub/n.txt"
   echo "NEW - $(h "$d/files/docs/sub/n.txt") docs/sub/n.txt" > "$d/CHANGES.txt"; echo "# P" > "$d/PROPOSAL.md"; c seal app "$JB" 0 >/dev/null
@@ -2080,7 +2170,8 @@ phase15(){
   n=0; for k in tool gone.txt link.txt; do n=$((n+1)); c ticket app "20261124-210$n-w" >/dev/null; d="$pd/jobs/20261124-210$n-w"; mkdir -p "$d/files/src"; echo "new $k" > "$d/files/src/$k"
     echo "MODIFY $(h "$PROJ/src/$k") $(h "$d/files/src/$k") src/$k" > "$d/CHANGES.txt"; echo "# P" > "$d/PROPOSAL.md"; c seal app "20261124-210$n-w" 0 >/dev/null; done
   "$PROJ/src/tool" 60 & tp=$!
-  n=0; while ( : >> "$PROJ/src/tool" ) 2>/dev/null && [ "$n" -lt 50 ]; do n=$((n+1)); sleep 0.1; done
+  # the look at the file can stop the start of the program (the file is then open for a write), so start it again when it is gone
+  sleep 0.2; n=0; while ( : >> "$PROJ/src/tool" ) 2>/dev/null && [ "$n" -lt 50 ]; do n=$((n+1)); kill -0 "$tp" 2>/dev/null || { "$PROJ/src/tool" 60 & tp=$!; }; sleep 0.2; done
   has "apply names a file that another program holds, before the backup and the first change" "$(c apply app 20261124-2101-w "$PROJ" --holder desktop-a 2>&1)" "no write right for: src/tool"
   kill "$tp" 2>/dev/null; wait "$tp" 2>/dev/null
   check "after the other program ends, the same apply works" c apply app 20261124-2101-w "$PROJ" --holder desktop-a
@@ -2124,9 +2215,9 @@ phase16(){
   export DD_NOW=$((T0+900))
   out="$(c claim app "$J16" cloud-b 30 --boot dddd4444 2>&1)"
   eq "a claim with a new boot value adds a RESTART_SEEN line for that holder" "$(grep ' RESTART_SEEN ' "$al" | tail -n 1 | cut -d' ' -f2-)" "RESTART_SEEN ddctl=$V project=app holder=cloud-b gap_min=5"
-  c ticket app "$JB" --goal g --scope s --done d --venue desktop --issuer cloud-a >/dev/null
-  c claim app "$JB" desktop-1 30 --boot eeee5555 >/dev/null 2>&1
-  eq "a desktop session has no cloud workspace: its boot value is not kept" "$(grep -c '^desktop-1 ' "$pd/BOOT")" 0
+  c ticket app "$JB" --goal g --scope own-b.txt --done d --venue desktop --issuer cloud-a >/dev/null
+  out="$(c claim app "$JB" desktop-1 30 --boot eeee5555 2>&1)"
+  eq "a desktop session has no cloud workspace: its boot value is not kept" "$(printf '%s' "$out" | grep -c '^CLAIMED ') $(grep -c '^desktop-1 ' "$pd/BOOT")" "1 0"
   refuse "a boot value with a space or a semicolon is refused" c step app "a" "b" --holder cloud-a --boot 'ab c;d'
   refuse "a boot value of 3 characters is refused" c step app "a" "b" --holder cloud-a --boot abc
   refuse "a boot value of 65 characters is refused" c step app "a" "b" --holder cloud-a --boot "$(printf 'a%.0s' $(seq 65))"
@@ -2355,7 +2446,7 @@ phase17(){
   for t in 1795000000 1796083199 1796083200; do
     TZ=Asia/Kolkata DD_NOW=$t PATH="$SIM/datebin:$PATH" DD_ROOT="$ROOT" bash "$SIM/ddctl-old-bash" log app "old bash" >/dev/null 2>&1
     [ "$(tail -n 1 "$lg")" = "$(date -u -d "@$t" +%Y-%m-%dT%H:%MZ) old bash" ] || bad="$bad $t"; done
-  sed '/^CMD="\${1:-help}"/,$d' "$SIM/ddctl-old-bash" > "$SIM/ddlib-old.sh"; a="$(date -u +%s)"
+  fn_lib "$SIM/ddctl-old-bash" "$SIM/ddlib-old.sh"; a="$(date -u +%s)"
   out="$( ( . "$SIM/ddlib-old.sh"; export TZ=Asia/Tokyo; PATH="$SIM/datebin:$PATH"; echo "$(month_of 1796083199)/$(fmt_epoch "")/$(now)" ) 2>/dev/null)"; b="$(date -u +%s)"
   t="${out##*/}"; { [ "$t" -ge "$a" ] && [ "$t" -le "$b" ]; } 2>/dev/null && out="${out%/*}/now"
   eq "with bash before 4.2, ddctl uses date and gives the same text" "$bad|$out|$( [ "$(grep -c . "$SIM/date.calls")" -gt 0 ] && echo date)" "|2026-11//now|date"
@@ -2592,7 +2683,7 @@ phase19(){
   has "monitor --fired records the firing" "$(c run app show)" "last firing: $(ts18 $((T0+9000)))"
   export DD_NOW=$((T0+12600)); lacks "a firing starts the clock of the scheduled task again" "$(c monitor app 2>&1)" "WATCHDOG_STALE"
   refuse "monitor --seconds refuses more than 170" c monitor app --seconds 171
-  has "take --continue-run takes a run that is on" "$(c task app take linked-w0330 30 --continue-run 2>&1)" "TASK TAKEN"
+  o="$(c task app take linked-w0330 30 --continue-run 2>&1)"; has "take --continue-run takes a run that is on" "$o" "TASK TAKEN"; lacks "a scheduled firing asks for no priorities, because no person is there" "$o" PRIORITIES_DUE
   eq "take --continue-run keeps the limit of the run" "$(tail -n 1 "$pd/RUN.DUE")" "$((T0+72*3600)) active 72 prompt continuous"
   export DD_NOW=$((T0+12600+1500)); c monitor app --holder linked-w0330 >/dev/null 2>&1
   eq "monitor keeps the lease of its holder when less than 10 minutes are left" "$(c task app show | grep '^until:')" "until: $(ts18 $((T0+12600+1500+1800)))"
@@ -2607,21 +2698,21 @@ phase19(){
   export DD_NOW=$((T0+10*3600)); out="$(c monitor app 2>&1)"; rc=$?
   has "monitor says RUN_LIMIT at the limit of the run" "$out" "RUN_LIMIT: the work of this prompt reached its limit of 10 hours (the hours that the prompt stated)"
   eq "monitor gives exit 7 at the limit" "$rc" 7
-  has "monitor names the scheduled task to delete at the limit" "$out" "WATCHDOG_DELETE: the run is over (the limit is reached). Delete its scheduled task trig_end1"
+  has "monitor names the scheduled task to switch off at the limit" "$out" "WATCHDOG_OFF: the run is over (the limit is reached). Switch off its scheduled task trig_end1"
   has "take --continue-run refuses a run at its limit" "$(c task app take linked-w1000 30 --continue-run 2>&1)" "RUN_LIMIT"
   has "index prints RUN_LIMIT for a run past its limit" "$(c index app)" "RUN_LIMIT app: the continuous run reached its limit of 10 hours"
-  has "pause names the scheduled task of the run to delete" "$(c task app pause "the run limit is reached" 2>&1)" "WATCHDOG_DELETE: the run is over (the task is paused). Delete its scheduled task trig_end1"
+  has "pause names the scheduled task of the run to switch off" "$(c task app pause "the run limit is reached" 2>&1)" "WATCHDOG_OFF: the run is over (the task is paused). Switch off its scheduled task trig_end1"
   has "take --continue-run refuses a run that ended" "$(c task app take linked-w1100 30 --continue-run 2>&1)" "RUN_ENDED"
   has "monitor says RUN_ENDED for a run that ended" "$(c monitor app 2>&1)" "RUN_ENDED: the run is over"
   echo " the end by done, by a new task and by run end, and the index"
   reset_world; pd="$ROOT/projects/app"; export DD_NOW=$T0
   c task app start cloud-a 30 "task one" >/dev/null 2>&1; c run app start 20 --prompt --holder cloud-a >/dev/null 2>&1; c run app watchdog trig_one --holder cloud-a >/dev/null 2>&1
   has "index prints a RUN line for a continuous run" "$(c index app)" "RUN app: continuous, 20 hours (prompt), until $(ts18 $((T0+20*3600))) (20h00m00s left), scheduled task: trig_one"
-  has "task done names the scheduled task of the run to delete" "$(c task app done --holder cloud-a 2>&1)" "WATCHDOG_DELETE: the run is over (the task is done). Delete its scheduled task trig_one"
+  has "task done names the scheduled task of the run to switch off" "$(c task app done --holder cloud-a 2>&1)" "WATCHDOG_OFF: the run is over (the task is done). Switch off its scheduled task trig_one"
   c task app start cloud-a 30 "task two" >/dev/null 2>&1; c run app start 20 --prompt --holder cloud-a >/dev/null 2>&1; c run app watchdog trig_two --holder cloud-a >/dev/null 2>&1
-  has "a new task ends the continuous run and names its scheduled task" "$(c task app start cloud-a 30 "task three" 2>&1)" "WATCHDOG_DELETE: the run is over (a new task replaced the task). Delete its scheduled task trig_two"
+  has "a new task ends the continuous run and names its scheduled task" "$(c task app start cloud-a 30 "task three" 2>&1)" "WATCHDOG_OFF: the run is over (a new task replaced the task). Switch off its scheduled task trig_two"
   c run app start 20 --prompt --holder cloud-a >/dev/null 2>&1; c run app watchdog trig_three --holder cloud-a >/dev/null 2>&1
-  has "run end names the scheduled task of the run to delete" "$(c run app end "the user stopped it" --holder cloud-a 2>&1)" "WATCHDOG_DELETE: the run is over (the user stopped it). Delete its scheduled task trig_three"
+  has "run end names the scheduled task of the run to switch off" "$(c run app end "the user stopped it" --holder cloud-a 2>&1)" "WATCHDOG_OFF: the run is over (the user stopped it). Switch off its scheduled task trig_three"
   eq "run end ends the run" "$(tail -n 1 "$pd/RUN.DUE")" "0 ended 20 prompt continuous"
   c run app start 20 --prompt --holder cloud-a >/dev/null 2>&1; printf 'status: done\n' >> "$pd/TASK"
   has "monitor says RUN_DONE when the task is done and the run is still on" "$(c monitor app 2>&1)" "RUN_DONE: the task is done"
@@ -2753,9 +2844,541 @@ phase21(){
   eq "phase 21: nothing outside the root and project changed" "$(outside_hash)" "$OUT0"
   unset DD_NOW
 }
+phase22(){
+  echo "PHASE 22: a team of chats with one master, and its kill switch (ddctl 1.23.0)"
+  local A=20261124-1000-a B=20261124-1100-b C=20261124-1200-c pd t out M=linked-m X=linked-x Y=linked-y n x k
+  # tm ACTION ...: a team command, both outputs. For start, 32 open jobs of 60 minutes and a need are on record (so 16 chats have work), and the words and the judgement are given
+  tm(){ if [ "$1" != start ]; then c team app "$@" 2>&1; return; fi; shift; local z rc; mkdir -p "$ROOT/projects/app/team"; printf '0|none|all is clear|-\n' >> "$ROOT/projects/app/team/NEEDS"
+    for z in $(seq 1 32); do mkdir -p "$ROOT/projects/app/jobs/20260101-0000-z$z"; printf 'Nonce: %032d\nDepends on: none\nSupersedes: none\nScope: z%s.txt\nEstimate: 60 minutes\n' 1 "$z" > "$ROOT/projects/app/jobs/20260101-0000-z$z/TICKET.md"; done
+    c team app start --asked "use a team of chats" --judge go "all is clear" "$@" 2>&1; rc=$?; rm -rf "$ROOT"/projects/app/jobs/20260101-0000-z*; return "$rc"; }
+  at(){ export DD_NOW=$((T0 + $1)); }
+  team_up(){ reset_world; pd="$ROOT/projects/app"; t="$pd/team"; at 0; c task app start $M 600 "a team task" >/dev/null; tm start --chats 2 --hours 3 --holder $M >/dev/null; }
+  tick(){ c ticket app "$1" --goal g --scope "src/$1" --done ok --venue desktop --issuer $M "${@:2}" >/dev/null 2>&1; }
+  sealjob(){ mkdir -p "$pd/jobs/$1/files/src"; echo "$3" > "$pd/jobs/$1/files/src/parser.py"; echo "MODIFY $(h "$PROJ/src/parser.py") $(h "$pd/jobs/$1/files/src/parser.py") src/parser.py" > "$pd/jobs/$1/CHANGES.txt"
+    echo "# P" > "$pd/jobs/$1/PROPOSAL.md"; echo d > "$pd/jobs/$1/changes.patch"; c seal app "$1" 0 --holder "$2" 2>&1; }
+  echo " part 1: start and join, closed by default"
+  reset_world; pd="$ROOT/projects/app"; t="$pd/team"; at 0
+  eq "with no team, show says so" "$(tm show)" "TEAM none"
+  out="$(tm join --holder $X)"; eq "nobody joins with no live team" "$? $(printf '%s' "$out" | grep -c 'no live team')" "2 1"
+  out="$(tm start --holder $M)"; eq "a team needs an active task" "$? $(printf '%s' "$out" | grep -c 'not active')" "2 1"
+  c task app start $M 30 "a team task" >/dev/null
+  tm start --holder $X >/dev/null; eq "only the holder of the task starts a team (exit 4)" "$?" 4
+  out="$(tm start)"; eq "team start needs a holder" "$? $(printf '%s' "$out" | grep -c 'needs --holder')" "2 1"
+  out="$(tm start --hours 5 --holder $M)"; eq "the hours of a team stay in max_prompt_hours" "$? $(printf '%s' "$out" | grep -c 'above max_prompt_hours (4)')" "2 1"
+  tm start --minutes 241 --holder $M >/dev/null; eq "the minutes of a team stay in max_prompt_hours too" "$?" 2
+  for x in 2 11; do out="$(tm start --silence $x --holder $M)"; eq "--silence $x is refused" "$? $(printf '%s' "$out" | grep -c '3 to 10 minutes')" "2 1"; done
+  out="$(tm start --chats 17 --holder $M)"; eq "17 chats are refused, and no click is offered" "$? $(printf '%s' "$out" | grep -c 'above 16, the fixed limit') $(printf '%s' "$out" | grep -c TEAM_CONFIRM)" "2 1 0"
+  for x in 0 x 12345; do out="$(tm start --chats $x --holder $M)"; eq "--chats $x is refused" "$? $(printf '%s' "$out" | grep -c 'whole number from 1 up')" "2 1"; done
+  out="$(tm start --wrong --holder $M)"; eq "an unknown option is refused" "$? $(printf '%s' "$out" | grep -c 'unknown option --wrong')" "2 1"
+  check "after the refusals there is no team" test ! -e "$t/TEAM"
+  out="$(tm start --holder $M)"; has "a team starts with the default limits" "$out" "TEAM STARTED master=$M minutes=240 chats=4 starts=16 silence=10"
+  sed -i 's/^team_default_chats: .*/team_default_chats: 1/' "$ROOT/PREFERENCES.md"; at 1; tm end --holder $M >/dev/null; has "with no number, a team gets the number of team_default_chats" "$(tm start --holder $M)" "chats=1 starts=4"
+  sed -i 's/^team_default_chats: .*/team_default_chats: 9/; s/^team_max_chats: .*/team_max_chats: 2/' "$ROOT/PREFERENCES.md"; at 2; tm end --holder $M >/dev/null; has "the default number never passes the maximum of the user" "$(tm start --holder $M)" "chats=2 starts=8"
+  has "prefs --check names a default above the maximum" "$(c prefs --check 2>&1)" "NOTE team_default_chats (9) is above team_max_chats (2)"
+  out="$(tm start --holder $M)"; eq "a second team at the same time is refused" "$? $(printf '%s' "$out" | grep -c 'live already')" "2 1"
+  team_up; has "show names the master and the limits" "$(tm show)" "TEAM live master=$M minutes=180 chats=2 starts=8 silence=10"
+  has "the index shows a live team" "$(c index app)" "TEAM app: live, master $M, 2 chats at most"
+  has "a chat joins" "$(tm join --holder $X)" "TEAM JOINED $X: chat 1 of 2, start 1 of 8. The master is $M"
+  eq "a second join of the same chat changes nothing" "$(tm join --holder $X) $(wc -l < "$t/chats/$X/JOINED" | tr -d ' ')" "TEAM JOINED already: $X 1"
+  tm join --holder $M >/dev/null; eq "the master does not join its own team" "$?" 2
+  has "the second chat joins" "$(tm join --holder $Y)" "chat 2 of 2, start 2 of 8"
+  out="$(tm join --holder linked-z)"; eq "a third chat is refused: the team is full" "$? $(printf '%s' "$out" | grep -c 'team is full')" "2 1"
+  eq "show lists the chats" "$(tm show | grep -c "^CHAT linked-[xy]$")" 2
+  tm leave --holder $Y >/dev/null; eq "a chat that left is not in the team" "$(tm show | grep -c '^CHAT') $(tm leave --holder $Y >/dev/null; echo $?)" "1 2"
+  has "a new chat takes the free place" "$(tm join --holder linked-z)" "chat 2 of 2, start 3 of 8"
+  team_up; tm end --holder $M >/dev/null; at 5; tm start --chats 1 --starts 2 --holder $M >/dev/null; tm join --holder $X >/dev/null; tm leave --holder $X >/dev/null; tm join --holder $X >/dev/null; tm leave --holder $X >/dev/null
+  out="$(tm join --holder $X)"; eq "the team has a limit for starts of chats" "$? $(printf '%s' "$out" | grep -c 'used its 2 starts')" "2 1"
+  echo " part 1b: more chats than the user allows need his click"
+  one(){ reset_world; pd="$ROOT/projects/app"; t="$pd/team"; at 0; c task app start $M 600 "a team task" >/dev/null; }
+  one; sed -i 's/^max_workers: .*/max_workers: 1/' "$ROOT/PREFERENCES.md"; has "4 chats need no click, and max_workers does not count" "$(tm start --chats 4 --holder $M)" "TEAM STARTED master=$M minutes=240 chats=4 starts=16"
+  one; out="$(tm start --chats 5 --holder $M)"; eq "5 chats start nothing before the click" "$? $(printf '%s' "$out" | grep -c '^QUESTION 1: "You asked for 5 worker chats. Your maximum is 4 (team_max_chats). Start all 5?') $(ls "$t/TEAM" 2>/dev/null | wc -l | tr -d ' ')" "2 1 0"
+  has "the answer gives the question for the dialog" "$out" 'Options: "Start 5 chats", "Start 4 chats", "Start no team"'; has "the answer says that only the click counts" "$out" 'Only a click on the first option of each question counts as yes'
+  k="$(printf '%s' "$out" | sed -n 's/.*--confirmed \([0-9a-f]*\)\..*/\1/p')"
+  tm start --chats 5 --confirmed "$k" --holder $M >/dev/null; eq "a yes in the same moment is no click" "$? $(ls "$t/TEAM" 2>/dev/null | wc -l | tr -d ' ')" "2 0"; at 10
+  tm start --chats 6 --confirmed "$k" --holder $M >/dev/null; eq "a click for 5 chats does not start 6" "$?" 2
+  tm start --chats 5 --confirmed 0badc0de --holder $M >/dev/null; eq "a code that ddctl did not give is refused" "$?" 2
+  out="$(tm start --chats 5 --confirmed "yes!" --holder $M)"; eq "a word is no code" "$? $(printf '%s' "$out" | grep -c 'takes the code')" "2 1"
+  has "after the click, the team starts with 5 chats" "$(tm start --chats 5 --confirmed "$k" --holder $M)" "chats=5 starts=20"; has "the click is in the log" "$(cat "$pd/LOG.md")" "TEAM_CONFIRMED chats=5, on a click of the user, by $M"
+  eq "the setting of the user stays as it was" "$(c prefs | grep '^team_max_chats')" "team_max_chats: 4"; tm end --holder $M >/dev/null; at 20
+  tm start --chats 5 --confirmed "$k" --holder $M >/dev/null; eq "a click counts one time" "$?" 2
+  k="$(tm start --chats 5 --holder $M | sed -n 's/.*--confirmed \([0-9a-f]*\)\..*/\1/p')"; at 1821; tm start --chats 5 --confirmed "$k" --holder $M >/dev/null; eq "after 30 minutes, the user is asked again" "$?" 2
+  sed -i 's/^team_max_chats: .*/team_max_chats: 16/' "$ROOT/PREFERENCES.md"; has "with a maximum of 16, 16 chats need no click" "$(tm start --chats 16 --holder $M)" "chats=16 starts=64"
+  tm end --holder $M >/dev/null; sed -i 's/^team_max_chats: .*/team_max_chats: 40/' "$ROOT/PREFERENCES.md"; at 1900; tm start --chats 17 --holder $M >/dev/null; eq "a setting above 16 raises nothing" "$? $(tm start --chats 5 --holder $M | grep -c TEAM_CONFIRM)" "2 1"
+  c prefs set team_max_chats 17 >/dev/null 2>&1; eq "prefs set takes at most 16 chats" "$?" 2
+  one; tm start --chats 2 --holder $M >/dev/null; sed -i 's/ chats=2 / chats=17 /' "$t/TEAM"; has "a TEAM file with 17 chats is damaged" "$(tm show)" "TEAM stopped"
+  echo " part 1c: only the user starts a team, and the map comes first"
+  st(){ c team app start --holder $M "$@" 2>&1; }; nd(){ c team app need "$@" --holder $M 2>&1; }
+  one; out="$(st --judge go x)"; eq "a team without the words of the user is refused" "$? $(printf '%s' "$out" | grep -c 'only the user starts a team')" "2 1"
+  out="$(st --asked "  " --judge go x)"; eq "empty words of the user are refused" "$? $(printf '%s' "$out" | grep -c 'only the user starts a team')" "2 1"
+  out="$(st --asked "use a team" --judge go x)"; eq "a team with no open job is refused" "$? $(printf '%s' "$out" | grep -c 'there is no open job')" "2 1"
+  has "the map of a project with no job says what to do" "$(c team app map)" "MAP: no open job"
+  tk(){ c ticket app "20261124-$1" --issuer $M --goal g --scope "$2" ${3:+--depends "20261124-$3"} >/dev/null 2>&1; }
+  tk 1000-style site/style.css; tk 1001-home "site/home.html" 1000-style; tk 1002-food "site/food.html" 1000-style; c ticket app 20261124-1003-check --issuer $M --scope site/check.py --depends "20261124-1001-home 20261124-1002-food" >/dev/null 2>&1
+  out="$(c team app map)"; has "the map counts the jobs, the steps and what runs at the same time" "$out" "MAP: 4 jobs to do, up to 2 at the same time, 3 steps after each other"
+  has "the map shows which jobs can run at the same time" "$out" "STEP 2 (2 at the same time): 20261124-1001-home 20261124-1002-food"; has "the map shows the job that waits for all" "$out" "STEP 3 (1 at the same time): 20261124-1003-check"
+  lacks "jobs with their own files share nothing" "$out" SHARED
+  out="$(st --asked "use a team" --judge go x)"; eq "a team with no look at the needs is refused" "$? $(printf '%s' "$out" | grep -c 'nobody looked at what the parts need')" "2 1"
+  nd "the dates" >/dev/null; eq "a need says where its answer is" "$?" 2; nd "the dates" --known chat --ask >/dev/null; eq "a need has one answer" "$?" 2; nd "the dates" --job 20261124-9999-no >/dev/null; eq "a need names a job that exists" "$?" 2
+  nd "the dates" --known "file docs/plan.md, line 3" >/dev/null; nd "the colors" --job 20261124-1000-style >/dev/null; nd "the prices" --ask >/dev/null
+  out="$(c team app map)"; has "the map names the source of an answer" "$out" "NEED 1 the dates: known, file docs/plan.md, line 3"; has "the map names the job that finds an answer" "$out" "NEED 2 the colors: the job 20261124-1000-style finds it out"
+  out="$(st --asked "use a team" --judge go x)"; eq "an open question to the user stops the start" "$? $(printf '%s' "$out" | grep -c 'Ask first, then record')" "2 1"
+  nd 3 --known "the user said: free" >/dev/null; has "an answer closes the question" "$(c team app map)" "NEED 3 the prices: known, the user said: free"; nd 9 --known x >/dev/null; eq "an answer to a need that does not exist is refused" "$?" 2
+  out="$(st --asked "use a team")"; eq "with auto, a start with no judgement is refused" "$? $(printf '%s' "$out" | grep -c 'team_verify_plan is auto: judge')" "2 1"
+  has "with auto and a clear plan, the team starts, with no more chats than can work" "$(st --asked "use a team, please" --judge go "each part has its own file")" "TEAM STARTED master=$M minutes=240 chats=2"
+  has "the words of the user are in the log" "$(cat "$pd/LOG.md")" "The user asked: use a team, please"; has "the judgement is in the log" "$(cat "$pd/LOG.md")" "TEAM_JUDGED go: each part has its own file"
+  c team app end --holder $M >/dev/null; out="$(st --asked "use a team" --judge go x)"; eq "the next team needs a new look at the needs" "$? $(printf '%s' "$out" | grep -c 'nobody looked')" "2 1"
+  nd none "all is in the tickets" >/dev/null; out="$(st --asked "use a team" --judge ask "the food page is a guess")"; eq "with auto, the judgement ask gives a dialog with its reason" "$? $(printf '%s' "$out" | grep -c 'QUESTION 1: "Start this plan? 4 jobs, 2 worker chats, 240 minutes.*Please check: the food page is a guess')" "2 1"
+  k="$(printf '%s' "$out" | sed -n 's/.*--confirmed \([0-9a-f]*\)\..*/\1/p')"; at 10; tk 1004-more site/more.html; st --asked "use a team" --judge ask "the food page is a guess" --confirmed "$k" >/dev/null; eq "a click counts only for the plan that the user saw" "$?" 2
+  out="$(st --asked "use a team" --judge ask "a guess" --chats 6)"; eq "two questions come in one dialog" "$? $(printf '%s' "$out" | grep -c '^QUESTION') $(printf '%s' "$out" | grep -c 'Start all 6? 2 chats are enough: about .* min. Each new chat')" "2 2 1"
+  out="$(st --asked "use a team of 4" --judge go clear --chats 4)"; eq "with auto, more chats than can work give a dialog" "$? $(printf '%s' "$out" | grep -c 'Please check: 2 chats are enough: about .* min, and 4 chats about .* min')" "2 1"
+  nd "the look" --assumed "plain" >/dev/null; out="$(st --asked "use a team" --judge go clear)"; eq "with auto, an assumption gives a dialog" "$? $(printf '%s' "$out" | grep -c 'only assumed (1)')" "2 1"; nd 1 --known "file style.md" >/dev/null
+  tk 1005-again site/home.html 1000-style; has "the map shows jobs that name the same file" "$(c team app map)" "SHARED 20261124-1001-home and 20261124-1005-again can run at the same time, and both name site/home.html"
+  out="$(st --asked "use a team" --judge go clear)"; eq "with auto, a shared file gives a dialog" "$? $(printf '%s' "$out" | grep -c 'name the same file (1 pairs)')" "2 1"
+  tk 1006-all site/ 1005-again; has "a folder and a file in it are the same place" "$(c team app map)" "20261124-1006-all can run at the same time, and both name site/food.html"
+  c pause app 20261124-1006-all x >/dev/null 2>&1; out="$(c team app map)"; eq "a paused job is not in the map, and the map says so" "$(printf '%s' "$out" | grep -c '1006-all') $(printf '%s' "$out" | grep -c '^NOT IN THE MAP: 1 jobs')" "0 1"
+  k="$pd/jobs/20261124-1000-style"; echo "# P" > "$k/PROPOSAL.md"; c seal app 20261124-1000-style 1 --reason "x" --holder $M >/dev/null 2>&1; has "a sealed job is not in the map: no chat can take it" "$(c team app map)" "NOT IN THE MAP: 2 jobs"
+  out="$(st --asked "use a team, do not ask me" --verify false)"; eq "another way than the setting gives a dialog" "$? $(printf '%s' "$out" | grep -c 'Your setting team_verify_plan is auto. You asked for another way this time: start with no look at the plan')" "2 1"
+  k="$(printf '%s' "$out" | sed -n 's/.*--confirmed \([0-9a-f]*\)\..*/\1/p')"; at 20; out="$(st --asked "use a team, do not ask me" --verify false --confirmed "$k")"; has "after the click, the other way counts for this team" "$out" "TEAM STARTED"; eq "the setting stays auto" "$(c prefs | grep '^team_verify_plan')" "team_verify_plan: auto"
+  c team app end --holder $M >/dev/null; nd none x >/dev/null; c prefs set team_verify_plan false >/dev/null; out="$(st --asked "use a team")"; eq "with false, a doubtful plan starts with a note and no dialog" "$? $(printf '%s' "$out" | grep -c '^NOTE: Jobs that can run') $(printf '%s' "$out" | grep -c 'TEAM STARTED')" "0 1 1"
+  c team app end --holder $M >/dev/null; nd none x >/dev/null; out="$(st --asked "show me the plan first" --verify true)"; eq "with false, a user who wants to see the plan gets both questions" "$? $(printf '%s' "$out" | grep -c '^QUESTION')" "2 2"
+  c prefs set team_verify_plan TRUE >/dev/null; out="$(st --asked "use a team")"; eq "with true, each plan needs a click" "$? $(printf '%s' "$out" | grep -c '^QUESTION 1: "Start this plan')" "2 1"
+  k="$(printf '%s' "$out" | sed -n 's/.*--confirmed \([0-9a-f]*\)\..*/\1/p')"; at 30; has "with true, the team starts after the click" "$(st --asked "use a team" --confirmed "$k")" "TEAM STARTED"
+  c prefs set team_verify_plan maybe >/dev/null 2>&1; eq "team_verify_plan takes true, false or auto" "$?" 2; out="$(st --asked x --verify maybe)"; eq "--verify takes true, false or auto" "$? $(printf '%s' "$out" | grep -c 'verify is true, false or auto')" "2 1"; out="$(st --asked x --judge maybe y)"; eq "--judge is go or ask, with a reason" "$? $(printf '%s' "$out" | grep -c 'judge go "WHY" or')" "2 1"
+  echo " part 1d: how many chats make the work faster"
+  te(){ c ticket app "20261125-$1" --issuer $M --scope "$2" --est "$3" ${4:+--depends "$4"} >/dev/null 2>&1; }; one; nd none x >/dev/null
+  te 1000-base css 10; for x in 1 2 3 4 5 6; do te "100$x-page" "p$x.html" $((x * 5 + 10)) 20261125-1000-base; done; c ticket app 20261125-1010-check --issuer $M --scope check.py --depends "20261125-1001-page 20261125-1006-page" >/dev/null 2>&1
+  has "a ticket holds the estimate" "$(cat "$pd/jobs/20261125-1003-page/TICKET.md")" "Estimate: 25 minutes"; for x in 0 601 x; do te 1099-bad a "$x"; eq "an estimate of $x minutes is refused" "$? $(ls "$pd/jobs/20261125-1099-bad" 2>/dev/null | wc -l | tr -d ' ')" "2 0"; done
+  out="$(c team app map)"; has "the map gives the time for one chat alone" "$out" "TIME (estimates): one chat alone about 189 min."
+  has "the map gives the time for each number of chats" "$out" "1 chat 189 min, 2 chats 104 min, 3 chats 75 min, 4 chats 65 min, 5 chats 65 min, 6 chats 65 min"
+  has "the map names the best number of chats" "$out" "BEST: 4 worker chats, about 65 min"; has "the map says which jobs have no estimate" "$out" "NO ESTIMATE: 1 of the jobs"
+  out="$(st --asked "a team" --judge go x --minutes 90)"; eq "with no number, the team gets the best number" "$(printf '%s' "$out" | grep -c 'chats=4 ') $(printf '%s' "$out" | grep -c '^NOTE')" "1 0"; c team app end --holder $M >/dev/null; nd none x >/dev/null
+  c prefs set team_max_chats 9 >/dev/null; at 1; out="$(st --asked "a team" --judge go x)"; eq "a higher maximum adds no chat that does not help" "$(printf '%s' "$out" | grep -c 'chats=4 ')" 1; c team app end --holder $M >/dev/null; nd none x >/dev/null
+  c prefs set team_default_chats 8 >/dev/null; at 2; out="$(st --asked "a team" --judge go x)"; eq "a default number adds no chat that does not help" "$(printf '%s' "$out" | grep -c 'chats=4 ')" 1; c team app end --holder $M >/dev/null; nd none x >/dev/null
+  c prefs set team_default_chats 2 >/dev/null; at 3; out="$(st --asked "a team" --judge go x)"; eq "when more chats would help, the start says how much" "$(printf '%s' "$out" | grep -c 'chats=2 ') $(printf '%s' "$out" | grep -c '^NOTE: 4 chats would take about 65 min, and 2 chats about 104 min')" "1 1"; c team app end --holder $M >/dev/null; nd none x >/dev/null
+  c prefs set team_default_chats auto >/dev/null; eq "team_default_chats takes auto" "$(c prefs | grep '^team_default_chats')" "team_default_chats: auto"; c prefs set team_default_chats none >/dev/null 2>&1; eq "team_default_chats takes auto or 1 to 16" "$?" 2
+  at 4; out="$(st --asked "a team of 6" --judge go x --chats 6)"; eq "more chats than help give a dialog with both times" "$? $(printf '%s' "$out" | grep -c 'Please check: 4 chats are enough: about 65 min, and 6 chats about 65 min')" "2 1"
+  has "the question about the plan has the estimate" "$out" "Estimate: about 65 min, and one chat alone about 189 min."; at 5; out="$(st --asked "a team of 3" --judge go x --chats 3)"; has "fewer chats than the best number need no click" "$out" "chats=3 "
+  one; nd none x >/dev/null; te 1000-a a 10; te 1001-b b 10 20261125-1000-a; te 1002-c c 10 20261125-1001-b; out="$(c team app map)"; has "for work that goes one after the other, the map says no team" "$out" "BEST: no team. One chat alone is about as fast"
+  out="$(st --asked "a team" --judge go x)"; eq "when a team is not faster, a dialog asks" "$? $(printf '%s' "$out" | grep -c 'A team is not faster here: one chat alone needs about 32 min, and the team about 35 min')" "2 1"
+  one; nd none x >/dev/null; for x in 1 2 3 4; do te "100$x-same" "shop/index.html" 60; done; out="$(c team app map)"; has "jobs with the same file count as one after the other" "$out" "MAP: 4 jobs to do, up to 1 at the same time"; has "for four jobs with one file, the map says no team" "$out" "BEST: no team"
+  one; nd none x >/dev/null; for x in $(seq 1 12); do te "$((1000 + x))-short" "s$x" 1; done; has "the main chat checks one job after the other, so many short jobs need few chats" "$(c team app map)" "BEST: 2 worker chats, about 10 min"
+  echo " part 2: the work of a live team"
+  team_up; tm join --holder $X >/dev/null; tick $A; check "the master issues a ticket" test -f "$pd/jobs/$A/TICKET.md"
+  out="$(c ticket app $B --issuer $X 2>&1)"; eq "a chat of the team issues no ticket (exit 4)" "$? $(printf '%s' "$out" | grep -c "for its master only (--holder $M)")" "4 1"
+  c ticket app $C --issuer $M.w1 >/dev/null 2>&1; check "a worker of the master issues a ticket" test -f "$pd/jobs/$C/TICKET.md"
+  out="$(c claim app $A linked-z 30 2>&1)"; eq "a chat that is not in the team cannot claim (exit 4)" "$? $(printf '%s' "$out" | grep -c 'not in the team')" "4 1"
+  check "a worker of a chat in the team can claim" c claim app $A $X.w1 30; c release app $A --holder $X.w1 >/dev/null 2>&1
+  check "a chat of the team can claim" c claim app $A $X 30; sealjob $A $X "from x" >/dev/null
+  eq "a chat of the team seals its job" "$(c state app $A)" SUBMITTED
+  out="$(c apply app $A "$PROJ" --holder $X 2>&1)"; eq "a chat of the team does not apply (exit 4), and nothing changed" "$? $(printf '%s' "$out" | grep -c "for its master only (--holder $M)") $(tree_hash)" "4 1 $PRE"
+  c apply app $A "$PROJ" --holder $M >/dev/null 2>&1; eq "the master applies the job" "$? $(cat "$PROJ/src/parser.py")" "0 from x"
+  has "show says who works on which job" "$(tm show)" "WORK $M $A"; n="$(tree_hash)"
+  out="$(c finish app $A 0 APPLIED ok --holder $X 2>&1)"; eq "a chat of the team does not finish a job (exit 4)" "$? $(printf '%s' "$out" | grep -c 'finish is for its master only')" "4 1"
+  out="$(c rollback app $A "$PROJ" --holder $X 2>&1)"; eq "a chat of the team rolls nothing back (exit 4)" "$? $(printf '%s' "$out" | grep -c 'rollback is for its master only') $(tree_hash)" "4 1 $n"
+  c finish app $A 0 APPLIED ok --holder $M >/dev/null
+  out="$(c undo "$PROJ" --holder $X 2>&1)"; eq "a chat of the team undoes nothing (exit 4)" "$? $(printf '%s' "$out" | grep -c 'undo is for its master only') $(tree_hash)" "4 1 $n"
+  x="$(c snapshot app "$PROJ" README.md | sed -n 's/^SNAPSHOT \([0-9-]*\).*/\1/p')"; out="$(c restore app "$x" "$PROJ" 2>&1)"; eq "nobody restores a snapshot into the project of a live team (exit 4)" "$? $(printf '%s' "$out" | grep -c 'first end the team')" "4 1"
+  tick $B; c claim app $B $X 30 >/dev/null; sealjob $B $X v3 >/dev/null; c apply app $B "$PROJ" --holder $M >/dev/null 2>&1; tm stop --holder $M >/dev/null
+  c rollback app $B "$PROJ" "stopped" --holder $M >/dev/null 2>&1; eq "after a stop, the master can still roll back" "$? $(tree_hash)" "0 $n"
+  c finish app $B 1 NEEDS_REVISION "stopped" --holder $M >/dev/null 2>&1; eq "after a stop, the master can still finish a job" "$(c state app $B)" NEEDS_REVISION
+  team_up; tm join --holder $X >/dev/null
+  c task app yield "go on" --holder $M >/dev/null; out="$(c task app take $X 30 2>&1)"; eq "a chat of the team does not take the task of the master (exit 4)" "$? $(printf '%s' "$out" | grep -c "by the master $M only")" "4 1"
+  out="$(c task app start linked-z 30 "other work" 2>&1)"; eq "another chat does not start a task on the project of a live team" "$?" 4
+  check "the master takes its own task again" c task app take $M 30
+  echo " part 3: messages"
+  team_up; tm join --holder $X >/dev/null; tm join --holder $Y >/dev/null; at 30
+  eq "with no message, the inbox is empty" "$(tm inbox --holder $M)" "NO_MESSAGES"
+  eq "a chat asks the master" "$(tm say master "which file first?" --kind question --holder $X)" "SAID 1 to $M"
+  has "the master reads the question" "$(tm inbox --holder $M)" "MSG 1 from $X (question, $(date -u -d "@$((T0+30))" +%Y-%m-%dT%H:%MZ)): which file first?"
+  has "the inbox says how to confirm it" "$(tm inbox --holder $M)" "team app ack $X 1 --holder $M"
+  eq "another chat does not see it" "$(tm inbox --holder $Y)" "NO_MESSAGES"
+  tm ack $X 1 --holder $M >/dev/null; eq "after ack, the message is gone from the inbox" "$(tm inbox --holder $M)" "NO_MESSAGES"
+  tm say $X "parser first" --kind answer --holder $M >/dev/null; tm say all "tests are in test/" --holder $M >/dev/null
+  eq "a message for all reaches each chat, one for one chat only that chat" "$(tm inbox --holder $X | grep -c '^MSG') $(tm inbox --holder $Y | grep -c '^MSG')" "2 1"
+  has "the ack line names the last message" "$(tm inbox --holder $X)" "ack $M 2 --holder $X"
+  tm ack $M 1 --holder $X >/dev/null; eq "an ack confirms up to its number, not more" "$(tm inbox --holder $X | grep '^MSG' | cut -d' ' -f1-4)" "MSG 2 from $M"
+  eq "the messages of a chat are in its own file" "$(wc -l < "$t/chats/$X/speak.md" | tr -d ' ') $(wc -l < "$t/chats/$M/speak.md" | tr -d ' ')" "1 2"
+  out="$(tm ack $M 3 --holder $X)"; eq "an ack above the last message is refused" "$? $(printf '%s' "$out" | grep -c 'has no message 3')" "2 1"
+  out="$(tm ack $Y 1 --holder $X)"; eq "an ack for a chat that said nothing is refused" "$? $(printf '%s' "$out" | grep -c 'said nothing')" "2 1"
+  out="$(tm ack $M x --holder $X)"; eq "an ack needs a number" "$?" 2
+  out="$(tm say linked-z hi --holder $M)"; eq "a message to a chat that is not in the team is refused" "$? $(printf '%s' "$out" | grep -c 'linked-z is not in the team')" "2 1"
+  for x in say inbox wait stop leave; do case $x in say) out="$(tm say master hi --holder linked-z)";; *) out="$(tm $x --holder linked-z)";; esac; eq "$x is refused for a chat that is not in the team" "$? $(printf '%s' "$out" | grep -c 'linked-z is not in the team')" "2 1"; done
+  out="$(tm say master "   " --holder $X)"; eq "an empty message is refused" "$? $(printf '%s' "$out" | grep -c empty)" "2 1"
+  out="$(tm say master "$(printf 'x%.0s' $(seq 501))" --holder $X)"; eq "a message above 500 characters is refused" "$? $(printf '%s' "$out" | grep -c 'at most 500')" "2 1"
+  check "a message of 500 characters goes" c team app say master "$(printf 'x%.0s' $(seq 500))" --holder $X
+  n="$(wc -l < "$t/chats/$X/speak.md")"
+  for x in "gh""p_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "the pass""word: aaaaaaaaaaaaaaaa1" "AK""IAABCDEFGHIJKLMNOP" "sk""-aaaaaaaaaaaaaaaaaaaaaaaa" "xo""xb-aaaaaaaaaaaa" "AI""zaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "key -----BEGIN RSA PRI""VATE KEY-----" "github_""pat_aaaaaaaaaaaaaaaaaaaaaaaa"; do
+    out="$(tm say master "$x" --holder $X)"; eq "a message with a secret is refused (${x:0:4})" "$? $(printf '%s' "$out" | grep -c 'key, token or password')" "2 1"; done
+  eq "no refused message was written" "$(wc -l < "$t/chats/$X/speak.md")" "$n"
+  tm say master "$(printf 'two\nlines')" --kind info --holder $X >/dev/null; has "a message stays on one line" "$(tm inbox --holder $M)" "two lines"
+  out="$(tm say master hi --kind order --holder $X)"; eq "an unknown kind is refused" "$? $(printf '%s' "$out" | grep -c 'question, answer or info')" "2 1"
+  out="$(tm say master --holder $X)"; eq "say needs a text" "$? $(printf '%s' "$out" | grep -c 'usage: ddctl team PID say')" "2 1"
+  tm end --holder $M >/dev/null; at 40; tm start --chats 2 --holder $M >/dev/null; tm join --holder $X >/dev/null; eq "a new team starts with no old messages" "$(tm inbox --holder $M)" "NO_MESSAGES"
+  echo " part 4: wait"
+  team_up; tm join --holder $X >/dev/null
+  eq "wait ends with NOTHING_NEW" "$(tm wait --seconds 1 --holder $X)" "NOTHING_NEW"
+  out="$(tm wait --seconds 171 --holder $X)"; eq "wait takes at most 170 seconds" "$? $(printf '%s' "$out" | grep -c 'at most 170')" "2 1"
+  tm wait word --holder $X >/dev/null; eq "wait takes no other word" "$?" 2
+  tick $A; tick $B --depends $A; has "wait gives a chat the job that it can claim" "$(tm wait --seconds 1 --holder $X)" "JOB_READY $A OPEN"
+  lacks "a job that depends on an open job is not ready" "$(tm wait --seconds 1 --holder $X)" "$B"
+  eq "the master gets no line for an open job, only the word to stay awake" "$(tm wait --seconds 1 --holder $M | head -n 1)" "NOTHING_NEW. Run wait again now: the master does not end its turn while the team is live"
+  tm join --holder $Y >/dev/null; tick $C; eq "two chats that wake up together get different first jobs" "$(tm wait --seconds 1 --holder $X | head -n 1) $(tm wait --seconds 1 --holder $Y | head -n 1)" "JOB_READY $A OPEN JOB_READY $C OPEN"
+  eq "each chat still gets each ready job" "$(tm wait --seconds 1 --holder $Y | grep -c '^JOB_READY')" 2; c claim app $C $Y 60 >/dev/null
+  c claim app $A $X 30 >/dev/null; sealjob $A $X v2 >/dev/null
+  has "wait tells the master that a job is sealed" "$(tm wait --seconds 1 --holder $M)" "JOB $A SUBMITTED"
+  eq "the same job is not a new event the second time, but it is not forgotten" "$(tm wait --seconds 1 --holder $M)" "NOTHING_NEW. Sealed jobs wait for you: $A. Run wait again now: the master does not end its turn while the team is live"
+  eq "a job is not ready while the job before it is only sealed" "$(tm wait --seconds 1 --holder $X)" "NOTHING_NEW"
+  c apply app $A "$PROJ" --holder $M >/dev/null; c finish app $A 0 APPLIED ok --holder $M >/dev/null; has "an applied job makes the next one ready" "$(tm wait --seconds 1 --holder $X)" "JOB_READY $B OPEN"
+  c claim app $B $X 30 >/dev/null; c yield app $B "go on with part 2" --holder $X >/dev/null; has "wait tells the master that a job was yielded" "$(tm wait --seconds 1 --holder $M)" "JOB $B YIELDED"
+  has "a yielded job is ready for a chat" "$(tm wait --seconds 1 --holder $X)" "JOB_READY $B YIELDED"
+  at 60; c claim app $B $X 30 >/dev/null; c yield app $B "part 3" --holder $X >/dev/null; has "a job that is yielded again is a new event" "$(tm wait --seconds 1 --holder $M)" "JOB $B YIELDED"
+  at 61; c claim app $B $X 1 >/dev/null; at 200; has "wait tells the master that a job was interrupted" "$(tm wait --seconds 1 --holder $M)" "JOB $B INTERRUPTED"
+  tm say master "ready" --holder $X >/dev/null; has "wait ends at a message" "$(tm wait --seconds 100 --holder $M)" "MSG 1 from $X"
+  tm say $X "ok" --holder $M >/dev/null; has "wait of a chat ends at a message" "$(tm wait --seconds 100 --holder $X)" "MSG 1 from $M"
+  at 700; tm wait --seconds 1 --holder $M >/dev/null; at 1250; out="$(tm wait --seconds 1 --holder $X)"; eq "wait of the master is a sign of life" "$? $(printf '%s' "$out" | grep -c TEAM_STOP)" "0 0"
+  team_up; at 500; tm show >/dev/null; c log app "x" >/dev/null; tm wait --seconds 1 --holder $M >/dev/null; at 540; tm wait --seconds 1 --holder $M >/dev/null; eq "the sign of life is written at most one time each minute" "$(cat "$t/BEAT")" "$((T0+500))"
+  at 1000; c step app "go on with the next file" --holder $M >/dev/null; eq "each command of the master is a sign of life" "$(cat "$t/BEAT")" "$((T0+1000))"
+  team_up; c task app renew $M 5 >/dev/null; at 200; tm wait --seconds 1 --holder $M >/dev/null; at 1000; has "wait keeps the task of the master" "$(c index app)" "TASK app: active, held by $M"
+  team_up; tm join --holder $X >/dev/null; tm join --holder $Y >/dev/null; for n in 1 2 3 4 5 6 7 8; do tick 20261124-130$n-j; done
+  out="$(tm wait --seconds 1 --holder $Y)"; eq "a chat gets 5 jobs at most, from its own place on" "$(printf '%s' "$out" | grep -c JOB_READY) $(printf '%s\n' "$out" | head -n 1)" "5 JOB_READY 20261124-1302-j OPEN"
+  c ticket app 20261124-1400-new --issuer $M --supersedes 20261124-1301-j >/dev/null 2>&1; c pause app 20261124-1302-j "not now" --holder $M >/dev/null 2>&1
+  eq "a chat gets no job that a newer one replaced, and no paused job" "$(tm wait --seconds 1 --holder $X | grep -c -e 1301-j -e 1302-j)" 0
+  echo " part 5: the kill switch"
+  team_up; tm join --holder $X >/dev/null; tick $A; tick $B; c claim app $A $X 600 >/dev/null
+  at 600; out="$(c step app $A "half" --holder $X 2>&1)"; lacks "after 10 minutes with no sign of life, the team still works" "$out" TEAM_STOP
+  at 601; out="$(c step app $A "half" --holder $X 2>&1)"; eq "after more than 10 minutes, the next step of a chat gives TEAM_STOP and exit 7" "$? $(printf '%s' "$out" | grep -c "TEAM_STOP: no sign of life from the master $M for more than 10 minutes")" "7 1"
+  lacks "after TEAM_STOP, the timer line does not say GO" "$out" ": GO"; has "after TEAM_STOP, the chat hears what to do with its job" "$out" "Start nothing new, also no test. Seal your job when it is complete, else yield it"
+  eq "the step was saved" "$(grep -c half "$pd/jobs/$A/PROGRESS.md")" 2
+  out="$(c claim app $B $X 30 2>&1)"; eq "a stopped team starts no job (exit 7)" "$? $(printf '%s' "$out" | grep -c TEAM_STOP)" "7 1"
+  c claim app $B $X.w1 30 >/dev/null 2>&1; eq "a worker of a chat is stopped too" "$?" 7
+  out="$(c ticket app $C --issuer $M 2>&1)"; eq "the master of a stopped team issues no ticket" "$? $(printf '%s' "$out" | grep -c TEAM_STOP)" "7 1"
+  out="$(c step app "go on with the next file" --holder $M 2>&1)"; eq "a master that comes back late is stopped too" "$? $(printf '%s' "$out" | grep -c TEAM_STOP)" "7 1"
+  eq "a late sign of life does not wake a stopped team" "$(cat "$t/BEAT")" "$T0"
+  out="$(tm wait --seconds 100 --holder $X)"; eq "wait of a chat ends at the stop (exit 7)" "$? $(printf '%s' "$out" | grep -c TEAM_STOP)" "7 1"
+  out="$(tm say master hi --holder $X)"; eq "a stopped team has no messages" "$? $(printf '%s' "$out" | grep -c 'not live')" "2 1"
+  out="$(c yield app $A "go on with part 2" --holder $X 2>&1)"; eq "a stopped chat can still yield its job" "$(c state app $A)" YIELDED
+  has "the index shows the stop and its reason" "$(c index app)" "TEAM app: stopped, no sign of life from the master $M"
+  c task app yield "go on" --holder $M >/dev/null 2>&1; out="$(c task app take $X 30 2>&1)"; eq "nobody takes over by himself (exit 7)" "$? $(printf '%s' "$out" | grep -c 'Only when the user asks')" "7 1"
+  check "a chat that was not in the team can take the task" c task app take linked-new 30
+  c task app yield "go on" --holder linked-new >/dev/null 2>&1; check "with a new prompt of the user, a chat of the team can take it" c task app take $X 30 --new-prompt
+  at 610; has "the new master starts the team again" "$(tm start --chats 2 --holder $X)" "TEAM STARTED master=$X"
+  out="$(c claim app $B $M 30 2>&1)"; eq "the old master is not in the new team" "$?" 4
+  team_up; tm join --holder $X >/dev/null; at 10; tm stop "wrong plan" --holder $M >/dev/null; tm wait --seconds 100 --holder $M >/dev/null; eq "wait of the master ends at a stop order (exit 7)" "$?" 7; out="$(tm inbox --holder $X)"; eq "a stop order stops each chat at its next command" "$? $(printf '%s' "$out" | grep -c "TEAM_STOP: $M stopped the team: wrong plan")" "7 1"
+  tick $A; check "after a stop order there is no new ticket" test ! -e "$pd/jobs/$A"
+  out="$(tm stop --holder $X)"; eq "a team stops one time" "$? $(printf '%s' "$out" | grep -c 'not live')" "2 1"
+  tm end --holder $X >/dev/null; eq "a chat does not end the team" "$?" 2
+  tm end --holder $M >/dev/null; has "wait says that the team ended" "$(tm wait --holder $M)" "TEAM_ENDED: the master ended the team"; tick $A; check "after the end of the team, the master works on alone" test -f "$pd/jobs/$A/TICKET.md"
+  eq "the index shows no ended team" "$(c index app | grep -c '^TEAM ')" 0; tm end --holder $M >/dev/null; eq "a team ends one time" "$?" 2
+  team_up; tm join --holder $X >/dev/null; tm stop --holder $X >/dev/null; has "a chat of the team can stop it" "$(tm show)" "TEAM stopped master=$M minutes=180 chats=2 starts=8 silence=10 | $X stopped the team: by the user"
+  team_up; tm join --holder $X >/dev/null; tick $A
+  for n in $(seq 540 540 10260); do at $n; c log app beat >/dev/null; c step app "go on with the next file" --holder $M >/dev/null; done; at 10799; lacks "before its hours are over, the team is live" "$(tm show)" stopped
+  at 10800; has "after its hours, the team stops" "$(tm show)" "the team reached its 180 minutes"
+  reset_world; pd="$ROOT/projects/app"; t="$pd/team"; at 0; c task app start $M 600 "a team task" >/dev/null; has "a new master is told to stay awake" "$(tm start --chats 2 --minutes 20 --silence 5 --holder $M)" "silence=5. Do not end your turn while the team is live"; tm join --holder $X >/dev/null
+  at 300; lacks "with --silence 5, five minutes are not too long" "$(tm show)" stopped; at 301; has "with --silence 5, the team stops after five minutes" "$(tm show)" "no sign of life from the master $M for more than 5 minutes"
+  reset_world; pd="$ROOT/projects/app"; t="$pd/team"; at 0; c task app start $M 600 "a team task" >/dev/null; tm start --chats 2 --minutes 20 --holder $M >/dev/null; tm join --holder $X >/dev/null
+  at 500; tm wait --seconds 1 --holder $M >/dev/null; at 899; lacks "before the last 5 minutes, wait says nothing about the time" "$(tm wait --seconds 1 --holder $M)" TIME_LEFT
+  at 901; has "in the last 5 minutes, wait says how much time is left" "$(tm wait --seconds 1 --holder $X)" "TIME_LEFT: the team stops by itself in 5 minutes"
+  at 1199; lacks "until its last second, a team of 20 minutes is live" "$(tm show)" stopped; at 1200; has "a team of 20 minutes stops after 20 minutes" "$(tm show)" "the team reached its 20 minutes"
+  team_up; tm join --holder $X >/dev/null; c task app pause "the user stops" >/dev/null; has "a pause of the task stops the team" "$(tm show)" "the task is paused"
+  c task app pause "again" >/dev/null; eq "a second pause writes no second stop" "$(grep -c '^stop' "$t/TEAM")" 1
+  team_up; has "the end of the task ends the team" "$(c task app done --holder $M)" "TEAM ENDED: the task is done"; has "the log says that the team ended" "$(cat "$pd/LOG.md")" "TEAM_ENDED by $M: the task is done"
+  team_up; at 700; c task app take $M 30 >/dev/null; c task app done --holder $M >/dev/null; eq "the end of the task also closes a stopped team" "$(tm show | cut -d' ' -f1-2) $(c index app | grep -c '^TEAM ')" "TEAM ended 0"
+  team_up; c task app yield "go on" --holder $M >/dev/null; at 700; c task app start linked-new 30 "a new task" >/dev/null; eq "a new task closes the stopped team of the old one" "$(tm show | cut -d' ' -f1-2)" "TEAM ended"
+  team_up; : > "$t/BEAT"; (sleep 0.5; echo "$T0" > "$t/BEAT") & lacks "a sign of life that is just being written is no stop" "$(tm show)" stopped; wait
+  team_up; echo "start $((T0+5)) $M minutes=" >> "$t/TEAM"; at 6; has "a damaged TEAM file means stop" "$(tm show)" "TEAM stopped"
+  team_up; : > "$t/BEAT"; has "a damaged sign of life means stop" "$(tm show)" "no sign of life"
+  echo " part 6: a team and a continuous run exclude each other"
+  team_up; out="$(c run app start 2 --holder $M 2>&1)"; eq "no continuous run while a team is live" "$? $(printf '%s' "$out" | grep -c 'breaks the kill switch')" "2 1"
+  tm end --holder $M >/dev/null; c run app start 2 --holder $M >/dev/null 2>&1; at 5; out="$(tm start --holder $M)"; eq "no team while a continuous run is on" "$? $(printf '%s' "$out" | grep -c 'breaks the kill switch')" "2 1"
+  out="$(c team nope show 2>&1)"; eq "an unknown project is refused" "$?" 2; out="$(tm dance --holder $M)"; eq "an unknown action is refused" "$? $(printf '%s' "$out" | grep -c 'start, join, get, put, leave')" "2 1"
+  eq "phase 22: nothing outside the root and project changed" "$(outside_hash)" "$OUT0"
+  unset DD_NOW
+}
+phase23(){
+  echo "PHASE 23: permissions between projects, and the hours after a new message (ddctl 1.24.0)"
+  local A=20261124-1000-a B=20261124-1100-b pd wd P2 out n x H=linked-w G=linked-o
+  lk(){ c link "$@" 2>&1; }
+  at(){ export DD_NOW=$((T0 + $1)); }
+  two(){ reset_world; at 0; P2="$HOMEX/code/web"; mkdir -p "$P2/src"; echo "page" > "$P2/src/page.txt"; c init web "$P2" >/dev/null; pd="$ROOT/projects/app"; wd="$ROOT/projects/web"; }
+  echo " part 1: closed by default, and only as the user said"
+  two; eq "with no permission, show says so" "$(lk app show) $(lk web show)" "LINK none LINK none"
+  out="$(lk web say app "hello" --holder $H)"; eq "with no permission, no message goes out" "$? $(printf '%s' "$out" | grep -c 'no permission between project web and project app') $(ls "$wd/links" 2>/dev/null | wc -l | tr -d ' ')" "2 1 0"
+  out="$(lk web get app "$PROJ" src/parser.py --holder $H)"; eq "with no permission, no file is copied" "$? $(printf '%s' "$out" | grep -c 'does not allow project web to read') $(ls "$wd/from" 2>/dev/null | wc -l | tr -d ' ')" "2 1 0"
+  out="$(c ticket app $A --from web --issuer $H 2>&1)"; eq "with no permission, no job is proposed" "$? $(printf '%s' "$out" | grep -c 'does not allow project web to propose') $(ls "$pd/jobs" 2>/dev/null | wc -l | tr -d ' ')" "2 1 0"
+  out="$(lk app allow web messages)"; eq "a permission needs the name of the chat" "$? $(printf '%s' "$out" | grep -c 'needs --holder')" "2 1"
+  for x in write all none ""; do lk app allow web "$x" --holder $G >/dev/null; eq "the level '$x' does not exist" "$?" 2; done
+  out="$(lk app allow web read --holder $G)"; eq "read needs the names of the files" "$? $(printf '%s' "$out" | grep -c 'needs one --file')" "2 1"
+  out="$(lk app allow web messages --file src/parser.py --holder $G)"; eq "messages takes no files" "$? $(printf '%s' "$out" | grep -c 'goes with read or propose')" "2 1"
+  for x in 0 31 x; do lk app allow web messages --days $x --holder $G >/dev/null; eq "$x days are refused" "$?" 2; done
+  lk app allow web read --file ../IMPORTANT.txt --holder $G >/dev/null; eq "a file outside the project is refused in a permission" "$?" 2
+  out="$(lk app allow web read --file .env --holder $G)"; eq "a protected name is refused in a permission" "$? $(printf '%s' "$out" | grep -c 'protected name')" "2 1"
+  lk app allow app messages --holder $G >/dev/null; eq "a permission is between two projects" "$?" 2
+  lk app allow nope messages --holder $G >/dev/null; eq "a permission for an unknown project is refused" "$?" 2
+  check "after the refusals there is no permission" test ! -e "$pd/links/PERMISSIONS"
+  has "a permission has a level and an end" "$(lk app allow web messages --holder $G)" "LINK app allows web: messages, until $(date -u -d "@$((T0+7*DAY))" +%Y-%m-%dT%H:%MZ), files=0"
+  has "the permission is in the log of its project" "$(cat "$pd/LOG.md")" "LINK_ALLOW project web: messages until"
+  has "show names what a project gives" "$(lk app show)" "GIVES web: messages until"
+  has "show names what a project has" "$(lk web show)" "HAS from app: messages until"
+  echo " part 2: messages"
+  eq "a chat of the other project writes" "$(lk web say app "is the parser stable?" --kind question --holder $H)" "SAID 1 to project app"
+  has "the index shows the new message, not its text" "$(c index app)" "LINK app: 1 new messages from project web"
+  lacks "the index of the writer shows nothing" "$(c index web)" "LINK"
+  has "the inbox gives the message and its sender" "$(lk app inbox --holder $G)" "MSG 1 from project web (question, $(date -u -d "@$T0" +%Y-%m-%dT%H:%MZ), $H): is the parser stable?"
+  has "the inbox of a project says how to confirm" "$(lk app inbox --holder $G)" "ddctl link app ack web 1 --holder $G"
+  lk app ack web 1 --holder $G >/dev/null; eq "after ack, the inbox of a project is empty" "$(lk app inbox --holder $G) $(c index app | grep -c '^LINK')" "NO_MESSAGES 0"
+  eq "the project that gives the permission can answer" "$(lk app say web "yes, since June" --kind answer --holder $G) $(lk web inbox --holder $H | grep -c 'MSG 1 from project app (answer')" "SAID 1 to project web 1"
+  lk web ack app 2 --holder $H >/dev/null; eq "an ack above the last message of a project is refused" "$?" 2
+  out="$(lk web get app "$PROJ" src/parser.py --holder $H)"; eq "messages gives no right to read" "$? $(printf '%s' "$out" | grep -c 'does not allow project web to read')" "2 1"
+  c ticket app $A --from web --issuer $H >/dev/null 2>&1; eq "messages gives no right to propose" "$?" 2
+  out="$(lk web say app "the pass""word: aaaaaaaaaaaaaaaa1" --holder $H)"; eq "a secret does not go to another project" "$? $(printf '%s' "$out" | grep -c 'key, token or password')" "2 1"
+  lk web say app "  " --holder $H >/dev/null; eq "an empty message to a project is refused" "$?" 2
+  lk web say app "$(printf 'x%.0s' $(seq 501))" --holder $H >/dev/null; eq "a message to a project has at most 500 characters" "$?" 2
+  out="$(lk web say app hi --holder $H --kind order)"; eq "a message to a project has a known kind" "$? $(printf '%s' "$out" | grep -c 'question, answer or info')" "2 1"
+  lk web say app "new one" --holder $H >/dev/null; at $((7*DAY)); lk web say app "too late" --holder $H >/dev/null; eq "after its end, a permission gives nothing" "$? $(lk app inbox --holder $G) $(c index app | grep -c '^LINK') $(lk app show)" "2 NO_MESSAGES 0 LINK none"
+  echo " part 3: read"
+  two; lk app allow web read --file src/parser.py --file docs/ --days 1 --holder $G >/dev/null
+  eq "show names the files" "$(lk app show | grep -c '^  file \(src/parser.py\|docs\)$')" 2
+  out="$(lk web get app "$PROJ" src/parser.py "docs/legacy notes.md" --holder $H)"
+  eq "read gives whole copies in the records of the reader" "$(h "$wd/from/app/src/parser.py") $(h "$wd/from/app/docs/legacy notes.md")" "$(h "$PROJ/src/parser.py") $(h "$PROJ/docs/legacy notes.md")"
+  has "each copy is in the log of the project that gives" "$(cat "$pd/LOG.md")" "LINK_READ project web ($H) copied src/parser.py"
+  out="$(lk web get app "$PROJ" src/parser.py README.md --holder $H)"; eq "a file that the user did not name is refused" "$? $(printf '%s' "$out" | grep -c 'does not allow the file README.md')" "2 1"
+  echo other > "$PROJ/docsx.md"; lk web get app "$PROJ" docsx.md --holder $H >/dev/null; eq "a folder gives no file beside it" "$?" 2
+  out="$(lk web get app "$PROJ" docs/../README.md --holder $H)"; eq "a path with dots does not leave the folder" "$? $(printf '%s' "$out" | grep -c 'README.md. Nothing was copied') $(ls "$wd/from/app" | grep -c README)" "2 1 0"
+  lk web get app "$P2" src/parser.py --holder $H >/dev/null; eq "the wrong project folder is refused (exit 3)" "$?" 3
+  echo 'api_key = "aaaaaaaaaaaaaaaaaaaaaa1"' > "$PROJ/docs/conf.txt"; out="$(lk web get app "$PROJ" docs/conf.txt --holder $H)"; eq "a file with a key is not copied" "$? $(ls "$wd/from/app/docs" | grep -c conf)" "2 0"
+  echo x > "$PROJ/docs/.env"; lk web get app "$PROJ" docs/.env --holder $H >/dev/null; eq "a protected file in an allowed folder is not copied" "$? $(ls -a "$wd/from/app/docs" | grep -c '^\.env$')" "2 0"
+  ln -s "$PROJ/README.md" "$PROJ/docs/link.md"; lk web get app "$PROJ" docs/link.md --holder $H >/dev/null; eq "a link in an allowed folder is not followed" "$? $(ls "$wd/from/app/docs" | grep -c link)" "2 0"
+  lk web get app "$PROJ" docs/none.md --holder $H >/dev/null; eq "a missing file is named, not copied" "$?" 2
+  out="$(lk app get web "$P2" src/page.txt --holder $G)"; eq "a permission has one direction" "$? $(printf '%s' "$out" | grep -c 'does not allow project app to read')" "2 1"
+  eq "read includes messages" "$(lk web say app "thanks" --holder $H)" "SAID 1 to project app"
+  c ticket app $A --from web --issuer $H >/dev/null 2>&1; eq "read gives no right to propose" "$?" 2
+  lk app allow web messages --holder $G >/dev/null; lk web get app "$PROJ" src/parser.py --holder $H >/dev/null; eq "a new permission takes the place of the old one" "$? $(lk app show | grep -c '^  file')" "2 0"
+  lk app end web --holder $G >/dev/null; lk web say app "again" --holder $H >/dev/null; eq "the user can end a permission at once" "$?" 2
+  lk app end web --holder $G >/dev/null; eq "a permission ends one time" "$?" 2
+  echo " part 4: propose"
+  two; lk app allow web propose --holder $G >/dev/null
+  c ticket app $A --from web --issuer $H --goal g --scope src --done ok >/dev/null 2>&1; eq "propose gives a ticket that names the other project" "$(grep -c '^From project: web$' "$pd/jobs/$A/TICKET.md") $(grep -c "LINK_PROPOSE project web ($H) wrote the ticket $A" "$pd/LOG.md")" "1 1"
+  out="$(c ticket app $B --from web 2>&1)"; eq "a proposal names its chat" "$? $(printf '%s' "$out" | grep -c 'needs --issuer')" "2 1"
+  c claim app $A $H 30 >/dev/null; mkdir -p "$pd/jobs/$A/files/src"; echo v2 > "$pd/jobs/$A/files/src/parser.py"; echo "MODIFY $(h "$PROJ/src/parser.py") $(h "$pd/jobs/$A/files/src/parser.py") src/parser.py" > "$pd/jobs/$A/CHANGES.txt"; echo P > "$pd/jobs/$A/PROPOSAL.md"; echo d > "$pd/jobs/$A/changes.patch"; c seal app $A 0 --holder $H >/dev/null 2>&1
+  n="$(tree_hash)"; out="$(c apply app $A "$PROJ" --holder $H 2>&1)"; eq "the chat that proposed a job does not apply it" "$? $(printf '%s' "$out" | grep -c "$H proposed it") $([ "$(tree_hash)" = "$n" ] && echo same)" "2 1 same"
+  c apply app $A "$PROJ" --holder $H.w1 >/dev/null 2>&1; eq "a worker of that chat does not apply it" "$? $([ "$(tree_hash)" = "$n" ] && echo same)" "2 same"
+  c apply app $A "$PROJ" --holder $G >/dev/null 2>&1; eq "a chat of the project applies it" "$? $(cat "$PROJ/src/parser.py")" "0 v2"
+  out="$(c apply app nope "$PROJ" --holder $H 2>&1)"; c ticket app $B --issuer $H --goal g >/dev/null 2>&1; lacks "a job of the project itself names no other project" "$(cat "$pd/jobs/$B/TICKET.md")" "From project"
+  # Windows and macOS read LINKS and links as one name (found on the computer of the user, 2026-12-25)
+  lk app say web "a" --holder $G >/dev/null; lk web say app "b" --holder $H >/dev/null; lk app ack web 1 --holder $G >/dev/null; c task app start $G 30 "x" >/dev/null; c run app start 2 --holder $G >/dev/null 2>&1; c run app end "x" --holder $G >/dev/null 2>&1; c team app start --holder $G >/dev/null 2>&1; c team app join --holder $H >/dev/null 2>&1; c keep "$PROJ" README.md >/dev/null 2>&1
+  eq "no two names in the records differ only in the letter case" "$(cd "$ROOT" && find . | tr 'A-Z' 'a-z' | LC_ALL=C sort | uniq -d | wc -l | tr -d ' ')" 0
+  echo " part 5: damaged records, wrong words"
+  two; mkdir -p "$pd/links"; printf 'allow %s web propose x %s\n' "$T0" $G > "$pd/links/PERMISSIONS"; lk web say app hi --holder $H >/dev/null; eq "a damaged end date gives nothing" "$?" 2
+  printf 'allow %s web everything %s %s\n' "$T0" $((T0+DAY)) $G > "$pd/links/PERMISSIONS"; lk web say app hi --holder $H >/dev/null; eq "a damaged level gives nothing" "$?" 2
+  lk app allow web messages --holder $G >/dev/null; lk web dance app --holder $H >/dev/null; eq "an unknown action of link is refused" "$?" 2; lk web say app hi --wrong --holder $H >/dev/null; eq "an unknown option of link is refused" "$?" 2
+  eq "phase 23: nothing outside the root and project changed" "$(rm -rf "$HOMEX/code/web"; outside_hash)" "$OUT0"
+  echo " part 6: the hours count from a new message of the user"
+  reset_world; pd="$ROOT/projects/app"; at 0; c task app start desktop-t 600 "long work" >/dev/null; at 14399; out="$(c step app "go on with the next file" --new-prompt --holder desktop-t 2>&1)"
+  has "a step with --new-prompt starts the hours again" "$out" "NEW_PROMPT: the work can run 4 hours from now"
+  at 14500; lacks "after a new message, the old limit does not stop the work" "$(c step app "go on with the next file" --holder desktop-t 2>&1)" RUN_LIMIT
+  at $((14399+14400)); lacks "after RUN_LIMIT, the timer line does not say GO" "$(c step app "go on with the next file" --holder desktop-t 2>&1)" ": GO"; has "the new limit stops the work" "$(c step app "go on with the next file" --holder desktop-t 2>&1)" "RUN_LIMIT: the work of this prompt reached its limit of 4 hours"
+  out="$(c step app "go on with the next file" --new-prompt --holder desktop-t 2>&1)"; eq "a new message after the limit starts the hours again" "$? $(printf '%s' "$out" | grep -c RUN_LIMIT)" "0 0"
+  has "each new prompt is in the log" "$(cat "$pd/LOG.md")" "NEW_PROMPT by desktop-t"
+  c ticket app $A >/dev/null; c claim app $A desktop-t 30 >/dev/null; n="$(wc -l < "$pd/RUN.DUE")"; c step app $A "half" "go on with part 2" --new-prompt --holder desktop-t >/dev/null 2>&1; eq "a worker does not start the hours again" "$? $(wc -l < "$pd/RUN.DUE") $(cat "$pd/jobs/$A/PROGRESS.md" 2>/dev/null | grep -c half)" "2 $n 0"
+  c step app "go on with the next file" --new-prompt --holder desktop-x >/dev/null 2>&1; eq "another chat does not start the hours again" "$? $(wc -l < "$pd/RUN.DUE")" "4 $n"
+  c run app start 2 --holder desktop-t >/dev/null 2>&1; n="$(tail -n 1 "$pd/RUN.DUE")"; out="$(c step app "go on with the next file" --new-prompt --holder desktop-t 2>&1)"; eq "a continuous run keeps the hours that the user gave it" "$(printf '%s' "$out" | grep -c 'keeps its hours') $(tail -n 1 "$pd/RUN.DUE")" "1 $n"
+  unset DD_NOW
+}
+phase24(){
+  echo "PHASE 24: one call for the start of small work (begin), and the log of runs (ran), so that no test runs two times on the same files (ddctl 1.25.0)"
+  local A=desktop-a B=linked-b out pd rc k x n; reset_world; export DD_NOW=$T0; mkdir -p "$HOMEX/code/My Shop (v2)/src"; local S="$HOMEX/code/My Shop (v2)"; echo one > "$S/src/a.txt"; echo two > "$S/src/b.txt"; pd="$ROOT/projects/my-shop-v2"
+  bg(){ c begin "$S" "$@" 2>&1; }
+  echo " part 1: begin"
+  out="$(bg $A "make the shop green" src/a.txt "$S/src/new.txt")"; rc=$?; eq "begin makes the records, the task and the restore point in one call" "$rc $(printf '%s' "$out" | grep -c '^TASK STARTED') $(printf '%s' "$out" | grep -c '^SNAPSHOT ') $(printf '%s' "$out" | tail -n 1 | grep -c "^BEGIN project=my-shop-v2 holder=$A minutes=30 files=2")" "0 1 1 1"
+  eq "the restore point holds the file as it was, and knows that the new file was not there" "$(cat "$pd"/snapshots/*/files/src/a.txt) $(grep -c '^-  src/new.txt$' "$pd"/snapshots/*/SNAPSHOT.txt)" "one 1"
+  has "the restore point is in the task" "$(cat "$pd/TASK")" "snapshot: $(basename "$pd"/snapshots/*/)"; has "begin says how to end the task" "$out" "ddctl task my-shop-v2 done --holder $A"
+  out="$(bg $B "another thing" src/b.txt)"; eq "another chat does not begin while the task is held (exit 4)" "$? $(printf '%s' "$out" | grep -c "^TASK my-shop-v2: active, held by $A")" "4 1"
+  out="$(bg $A "another thing" src/b.txt)"; eq "the same chat ends its task before it begins the next one" "$? $(printf '%s' "$out" | grep -c BEGIN_STOPPED) $(c task my-shop-v2 show | sed -n 's/^task: //p')" "2 1 make the shop green"
+  eq "after a refused begin there is no new restore point" "$(ls "$pd/snapshots" | wc -l | tr -d ' ')" 1
+  export DD_NOW=$((T0+7200)); out="$(bg $B "another thing" src/b.txt)"; eq "begin does not replace work that stopped" "$? $(printf '%s' "$out" | grep -c '^INTERRUPTED_TASK my-shop-v2: make the shop green') $(printf '%s' "$out" | grep -c "ddctl task my-shop-v2 take $B 30")" "2 1 1"
+  out="$(bg $B "make the shop green" src/a.txt)"; eq "begin with the same request goes on with the task that stopped" "$? $(printf '%s' "$out" | grep -c '^TASK TAKEN')" "0 1"
+  c task my-shop-v2 done --holder $B >/dev/null; for x in "" "  "; do out="$(bg $A "$x" src/a.txt)"; eq "a request of '$x' is refused" "$? $(c task my-shop-v2 show | sed -n 's/^status: //p')" "2 done"; done
+  out="$(bg $A "x" ../outside.txt)"; eq "begin refuses a file outside the project" "$? $(c task my-shop-v2 show | sed -n 's/^status: //p')" "2 done"; bg $A "x" src >/dev/null; eq "begin refuses a folder in place of a file" "$?" 2
+  bg $A "x" >/dev/null; eq "begin needs the files" "$?" 2; bg "bad name" x src/a.txt >/dev/null; eq "begin refuses a bad name of the chat" "$?" 2; bg $A x src/a.txt --minutes soon >/dev/null; eq "begin refuses a word for the minutes" "$?" 2; bg $A x src/a.txt --force >/dev/null; eq "begin refuses an option that it does not know" "$?" 2
+  export DD_NOW=$((T0+7300)); echo secret > "$S/.env"; out="$(bg $A "a key" .env src/a.txt --minutes 60)"; eq "a protected file gets no copy, and begin says so" "$? $(printf '%s' "$out" | grep -c '^NOT_KEPT .env') $(printf '%s' "$out" | grep -c 'minutes=60 files=1') $(find "$pd/snapshots" -name .env | wc -l | tr -d ' ')" "0 1 1 0"
+  echo changed > "$S/src/a.txt"; touch -d "@$((T0+7310))" "$S/src/a.txt"; export DD_NOW=$((T0+7350)); c task my-shop-v2 done --holder $A >/dev/null; export DD_NOW=$((T0+7400)); c undo "$S" >/dev/null 2>&1; eq "undo takes back the work of begin" "$(cat "$S/src/a.txt")" one
+  mkdir -p "$pd/jobs"; c ticket my-shop-v2 20261101-1000-old --issuer $A >/dev/null; c claim my-shop-v2 20261101-1000-old $A 30 >/dev/null; x="$pd/jobs/20261101-1000-old"; mkdir -p "$x/files"; echo n > "$x/files/n.txt"; echo "NEW - $(h "$x/files/n.txt") n.txt" > "$x/CHANGES.txt"; echo "# P" > "$x/PROPOSAL.md"; echo d > "$x/changes.patch"
+  c seal my-shop-v2 20261101-1000-old 0 --holder $A >/dev/null; c finish my-shop-v2 20261101-1000-old 1 REJECTED "x" --holder $A >/dev/null; export DD_NOW=$((T0+7200+20*86400)); bg $A "later" src/a.txt >/dev/null; check "begin also moves finished jobs of 14 days and more to the archive" test ! -e "$pd/jobs/20261101-1000-old"
+  echo " part 2: ran"
+  export DD_NOW=$T0; rn(){ c ran my-shop-v2 "$@" 2>&1; }; W="bash t.sh --all"; echo t > "$S/t.sh"
+  eq "with no run on record, show says so" "$(rn show)" "NO_RUNS"; has "a test that never ran is due" "$(rn check "$W" "$S" t.sh src)" "DUE: it never ran on record"
+  eq "a run goes on record" "$(rn add "$W" "$S" t.sh src --exit 0 --note "12 passed" --holder $A)" "RAN recorded: exit=0 $W"
+  has "the same test on the same files does not run again" "$(rn check "$W" "$S" t.sh "$S/src/")" "RAN $(date -u -d "@$T0" +%Y-%m-%dT%H:%MZ) exit=0: $W | 12 passed. Do not run it again: nothing changed"
+  has "the same files with another command are due" "$(rn check "bash t.sh" "$S" t.sh src)" "DUE: it never ran"
+  touch -d "@$((T0+500))" "$S/src/b.txt"; has "a new time of a file with the same text changes nothing" "$(rn check "$W" "$S" t.sh src)" "RAN "
+  echo more >> "$S/src/b.txt"; eq "after a change in a folder, the test is due, and the line names the folder" "$(rn check "$W" "$S" t.sh src)" "DUE: changed since the last run: src"
+  echo two > "$S/src/b.txt"; has "a file with its old text again needs no new run" "$(rn check "$W" "$S" t.sh src)" "RAN "; echo u > "$S/t.sh"; eq "after a change in the test itself, it is due" "$(rn check "$W" "$S" t.sh src)" "DUE: changed since the last run: t.sh"
+  rn add "$W" "$S" t.sh src --exit 3 >/dev/null; has "a run that failed is on record with its exit code" "$(rn check "$W" "$S" t.sh src)" "exit=3: $W | -. It failed with the same files. Change something first"
+  : > "$S/src/c.txt"; has "a new file in a folder makes the test due" "$(rn check "$W" "$S" t.sh src)" "DUE"; rm -f "$S/src/c.txt"; mv "$S/src/b.txt" "$S/src/d.txt"; has "a file with a new name makes the test due" "$(rn check "$W" "$S" t.sh src)" "DUE"; mv "$S/src/d.txt" "$S/src/b.txt"
+  export DD_NOW=$((T0+60)); rn add "a first one" "$S" src --exit 0 >/dev/null; export DD_NOW=$((T0+30)); rn add "$W" "$S" src --exit 0 --note "a|b" >/dev/null
+  eq "show prints the runs sorted by name, then by time" "$(rn show | sed 's/^[^ ]* exit=\([0-9]*\) \(.*\) | files.*/\1 \2/' | tr '\n' ';')" "0 a first one;0 $W;3 $W;0 $W;"; eq "show takes a part of the name" "$(rn show first | wc -l | tr -d ' ')" 1
+  eq "the log keeps one line for each run, and a bar in a text breaks no line" "$(wc -l < "$pd/RUNS.log" | tr -d ' ') $(awk -F'|' 'NF!=8' "$pd/RUNS.log" | wc -l | tr -d ' ')" "4 0"
+  for x in "" 256 x; do rn add "$W" "$S" src ${x:+--exit $x} >/dev/null; eq "ran add with the exit code '$x' is refused" "$? $(wc -l < "$pd/RUNS.log" | tr -d ' ')" "2 4"; done
+  rn check "$W" "$S" ../../x >/dev/null; eq "ran refuses a path outside the project" "$?" 2; rn check "$W" "$S" >/dev/null; eq "ran needs the files" "$?" 2; rn check " " "$S" src >/dev/null; eq "ran needs the name of the run" "$?" 2; rn walk >/dev/null; eq "ran refuses an action that it does not know" "$?" 2
+  has "a file that is not there counts as missing" "$(rn add "gone" "$S" nofile.txt --exit 0; cat "$pd/RUNS.log")" "nofile.txt=missing|gone"; c ran nope show >/dev/null 2>&1; eq "ran refuses a project that it does not know" "$?" 2
+  unset DD_NOW; eq "nothing outside the root and project changed in phase 24" "$(rm -rf "$HOMEX/code/My Shop (v2)"; outside_hash)" "$OUT0"
+}
+phase25(){
+  echo "PHASE 25: the first setup, no file for two editors, deliberate faults on record, Turbo Mode, two connected chats (ddctl 1.25.0)"
+  sec
+  echo " part 1: the first setup says what to do next"
+  local A=linked-a B=linked-b out pd rc x n f id S R d j code W; T25=1   #@keep
+  reset_world; export DD_NOW=$T0; S="$HOMEX/code/shop"; mkdir -p "$S/src" "$S/docs"; printf 'def vat(x):\n    return x * 0.2\n\ndef net(x):\n    return x\n\ndef total(x):\n    return x\n' > "$S/src/tax.py"; echo a > "$S/src/a.txt"; pd="$ROOT/projects/shop"
+  R="$SIM/new"; mkdir -p "$R"; out="$(DD_ROOT= bash "$DDCTL" init-root "$R/Durable-Dispatch" 2>&1)"; has "the first init-root says that the setup is new" "$out" "NEW_SETUP:"; lacks "a second init-root does not say it again" "$(DD_ROOT= bash "$DDCTL" init-root "$R/Durable-Dispatch" 2>&1)" "NEW_SETUP"
+  lacks "a new setup prints no note about the settings" "$(DD_ROOT="$R/Durable-Dispatch" bash "$DDCTL" prefs --check 2>&1)" "NOTE"
+  has "a folder with small letters is refused, with its name and the way out" "$(DD_ROOT= bash "$DDCTL" init-root "$R/durable-dispatch" 2>&1)" "not durable-dispatch. Ask the user to rename it"
+  out="$(DD_ROOT= bash "$DDCTL" init-root 'C:\Users\me\Durable-Dispatch' 2>&1)"; eq "a Windows path is refused, and the message names it" "$? $(printf '%s' "$out" | grep -c 'is a Windows path')" "2 1"
+  mkdir -p "$R/b"; echo x > "$R/b/Durable-Dispatch"; has "a file in the place of the folder: the message says so" "$(DD_ROOT= bash "$DDCTL" init-root "$R/b/Durable-Dispatch" 2>&1)" "it is not a folder"
+  out="$(DD_ROOT= bash "$DDCTL" init-root "$R/c/" 2>&1; mkdir -p "$R/d"; DD_ROOT= bash "$DDCTL" init-root "$R/d/Durable-Dispatch/" 2>&1)"; has "a slash at the end of the folder does no harm" "$out" "ROOT $R/d/Durable-Dispatch"
+  has "keep names a Windows path of a project" "$(c keep 'C:\my\app' a.txt 2>&1)" "This is a Windows path"; has "keep says that a project folder may not be connected" "$(c keep "$HOMEX/none" a.txt 2>&1)" "ask the user to connect it"
+  mkdir -p "$R/e/Durable-Dispatch"; has "a folder with no setup: the message gives the command" "$(DD_ROOT="$R/e/Durable-Dispatch" bash "$DDCTL" route 2>&1)" "Finish the setup: ddctl init-root \"$R/e/Durable-Dispatch\""
+  has "route says that the help line is on" "$(c route)" " help_line=true"; c prefs set help_line false >/dev/null; has "and that the user switched it off" "$(c route)" " help_line=false"; c prefs set help_line true >/dev/null
+  echo " part 2: one file never has two editors"
+  sec
+  reset_world; export DD_NOW=$T0; S="$HOMEX/code/shop"; mkdir -p "$S/src" "$S/docs"; echo a > "$S/src/a.txt"; echo t > "$S/src/tax.py"; pd="$ROOT/projects/shop"; c init shop "$S" >/dev/null
+  tk(){ c ticket shop "20261124-10$1" --goal g --scope "$2" --done d --venue desktop --issuer m ${3:+--depends "20261124-10$3"} >/dev/null; }; cl(){ c claim shop "20261124-10$1" "$2" 30 2>&1; }
+  tk 01-a "src/tax.py, src/a.txt"; tk 02-b "the folder src/"; tk 03-c docs; tk 04-d "./src/a.txt"; tk 05-e "src/a.txt.bak"; tk 06-f "the words of the page and the title"; tk 07-g "the colors of the page"
+  has "one chat gets a job with two files" "$(cl 01-a w1)" "CLAIMED"; out="$(cl 02-b w2)"; eq "a second chat does not get a folder that holds a file of another job (exit 4)" "$? $(printf '%s' "$out" | grep -c '^ddctl: FILE_BUSY src: job 20261124-1001-a has it, held by w1 until')" "4 1"
+  eq "after the refusal, the job has no holder" "$(c state shop 20261124-1002-b)" OPEN; has "a job with other files starts at the same time" "$(cl 03-c w2)" "CLAIMED"; out="$(cl 04-d w3)"; eq "the same file with ./ in front is the same file" "$?" 4
+  out="$(cl 04-d w1)"; eq "a second agent with the same name does not get the file either" "$?" 4; has "a file whose name only starts the same is another file" "$(cl 05-e w4)" "CLAIMED"
+  cl 06-f w5 >/dev/null; has "common words in a Scope are no files" "$(sed -i 's/^Scope: .*/Scope: the and of/' "$pd/jobs/20261124-1007-g/TICKET.md"; sed -i 's/^Scope: .*/Scope: the and of/' "$pd/jobs/20261124-1006-f/TICKET.md"; cl 07-g w6)" "CLAIMED"
+  out="$(c files shop)"; has "files says which chat has which files" "$out" "FILES 20261124-1001-a (held by w1 until 2026-11-18T11:36Z): src/tax.py src/a.txt"; has "files lists each job that has files" "$out" "FILES 20261124-1003-c (held by w2"
+  out="$(c keep "$S" src/a.txt --note x 2>&1)"; eq "a small edit of a file that a job has is refused" "$? $(printf '%s' "$out" | grep -c 'FILE_BUSY src/a.txt')" "4 1"; eq "and it saves nothing" "$(ls "$pd/snapshots" 2>/dev/null | wc -l | tr -d ' ')" 0
+  has "the chat that has the file can edit it" "$(c keep "$S" src/a.txt --note x --holder w1 2>&1)" "KEPT"; out="$(c begin "$S" w9 "x" src/tax.py 2>&1)"; eq "begin is refused for a file that a job has" "$? $(c task shop show)" "4 no task"
+  d="$pd/jobs/20261124-1001-a"; mkdir -p "$d/files/src"; echo b > "$d/files/src/a.txt"; echo "MODIFY $(h "$S/src/a.txt") $(h "$d/files/src/a.txt") src/a.txt" > "$d/CHANGES.txt"; echo "# P" > "$d/PROPOSAL.md"; echo d > "$d/changes.patch"; c seal shop 20261124-1001-a 0 --holder w1 >/dev/null
+  out="$(cl 04-d w3)"; eq "a sealed job keeps its files until its work is in the project" "$? $(printf '%s' "$out" | grep -c 'is sealed, and its work is not in the project yet')" "4 1"; has "files says that it is sealed" "$(c files shop)" "FILES 20261124-1001-a (sealed, not in the project yet)"
+  c apply shop 20261124-1001-a "$S" --holder desktop-m >/dev/null 2>&1; out="$(cl 04-d w3)"; eq "while the main chat applies the job, the file stays closed" "$?" 4; c finish shop 20261124-1001-a 0 APPLIED --holder desktop-m >/dev/null 2>&1; has "after the apply, the next chat gets the file" "$(cl 04-d w3)" "CLAIMED"
+  tk 08-h "my notes.txt, other"; tk 09-i "docs2/my notes.txt"; cl 08-h w7 >/dev/null; out="$(c keep "$S" "my notes.txt" --note z 2>&1)"; eq "a file with a space in its name has one editor too" "$? $(printf '%s' "$out" | grep -c 'FILE_BUSY my notes.txt')" "4 1"
+  has "a forced claim of the user still works" "$(c claim shop 20261124-1002-b w2 30 --force --reason "the user said so" 2>&1)" "CLAIMED"; has "with no job at work, files says so" "$(c files app)" "NO_FILES_HELD"
+  export DD_NOW=$((T0+4000)); has "a file is free again when the hold of a chat ran out" "$(c keep "$S" src/tax.py --note y 2>&1)" "KEPT"
+  echo " two chats claim two jobs with the same file at the same moment"
+  n=0; for x in 1 2 3 4 5 6 7 8 9; do tk "1$x-a" "z$x.txt"; tk "1$x-b" "z$x.txt"; ( cl "1$x-a" p1 > "$SIM/r1" ) & ( cl "1$x-b" p2 > "$SIM/r2" ) & wait; [ "$(cat "$SIM/r1" "$SIM/r2" | grep -c '^CLAIMED')" -le 1 ] || n=$((n+1)); done; eq "never do both get it (9 races)" "$n" 0
+  echo " part 3: a deliberate fault goes on record first, and only into a copy"
+  sec
+  reset_world; export DD_NOW=$T0; S="$HOMEX/code/shop"; mkdir -p "$S/src"; printf 'def vat(x):\n    return x * 0.2\n\ndef net(x):\n    return x\n\ndef total(x):\n    return x\n' > "$S/src/tax.py"; pd="$ROOT/projects/shop"; c init shop "$S" >/dev/null; c task shop start $A 60 "test the tax" >/dev/null; f="$pd/faults/FAULTS-$A.csv"
+  fa(){ c fault shop add "$S" "$@" --holder $A --chat chat-1 2>&1; }; W=(--why "prove that test_vat can fail" --purpose "test_vat must fail")
+  out="$(fa src/tax.py --from "0.2" --to "0.3" "${W[@]}")"; id="$(printf '%s\n' "$out" | sed -n 's/^FAULT_RECORDED \([^:]*\): src\/tax.py line 2 (spreadsheet made: .*FAULTS-linked-a.xlsx)$/\1/p')"; check "fault add finds the line and records the fault" test -n "$id"
+  eq "the row has the chat, the time, the line, the texts, the reason and the purpose" "$(sed -n 2p "$f" | cut -d, -f2-7),$(sed -n 2p "$f" | sed 's/.*,"0.2"/"0.2"/')" "OPEN,2026-11-18T11:06Z,chat-1,$A,shop,2,\"0.2\",\"0.3\",\"prove that test_vat can fail\",\"test_vat must fail\",\"\""
+  x="$(printf '%s\n' "$out" | sed -n 's/^FAULT_COPY //p')"; eq "the fault is in a copy inside the records" "$(sed -n 2p "$x") ${x#"$pd"/}" "    return x * 0.3 faults/$id/tax.py"; eq "the original stays as it was" "$(sed -n 2p "$S/src/tax.py")" "    return x * 0.2"
+  has "the index of a new chat shows the open fault" "$(c index shop)" "FAULT_OPEN shop: $id."; has "show gives the line and the copy" "$(c fault shop show)" "src/tax.py line 2: \"0.2\" -> \"0.3\". Copy: $x"
+  out="$(c task shop done --holder $A 2>&1)"; eq "a task does not end while a fault is open" "$? $(printf '%s' "$out" | grep -c "FAULTS_OPEN: $id")" "2 1"
+  has "after a restart of the workspace, the chat hears of the open fault" "$(c task shop next "go on with the tests now" --holder $A --boot aaaa1111 >/dev/null; c task shop next "go on with the tests now" --holder $A --boot bbbb2222)" "FAULT_OPEN shop: $id."
+  c ticket shop 20261124-1001-j --goal g --scope src --done d --issuer m >/dev/null; d="$pd/jobs/20261124-1001-j"; mkdir -p "$d/files/src"; cp "$x" "$d/files/src/tax.py"; echo "MODIFY $(h "$S/src/tax.py") $(h "$x") src/tax.py" > "$d/CHANGES.txt"; echo "# P" > "$d/PROPOSAL.md"; echo d > "$d/changes.patch"
+  out="$(c seal shop 20261124-1001-j 0 2>&1)"; eq "a job with the faulty copy gets no seal" "$? $(printf '%s' "$out" | grep -c "holds the deliberate fault $id")" "2 1"
+  cp "$S/src/tax.py" "$SIM/good"; cp "$x" "$S/src/tax.py"; out="$(c fault shop done "$S" "$id" "test_vat failed" --holder $A --chat chat-1 2>&1)"; eq "done stops when the fault is in the original" "$? $(printf '%s' "$out" | grep -c FAULT_IN_ORIGINAL)" "2 1"; cp "$SIM/good" "$S/src/tax.py"
+  out="$(c fault shop done "$S" "$id" "test_vat failed, as it must" --holder $A --chat chat-2 2>&1)"; eq "done takes the faulty copy away and records the result" "$out $(test -e "$x" && echo there || echo gone) $(tail -n 1 "$f" | cut -d, -f1-5,7) $(tail -n 1 "$f" | sed 's/.*,"/"/')" "FAULT_REMOVED $id gone $id,REMOVED,2026-11-18T11:06Z,chat-2,$A,2 \"test_vat failed, as it must\""
+  eq "with no open fault, show says so, and --all has the history" "$(c fault shop show) $(c fault shop show --all | grep -c "^FAULT $id ")" "NO_FAULTS_OPEN: each deliberate fault on record was removed 2"; lacks "the index is quiet again" "$(c index shop)" "FAULT_OPEN"
+  has "a removed fault that comes back is named before the seal" "$(c seal shop 20261124-1001-j 0 2>&1)" "is the same text as the copy with the deliberate fault $id"
+  n="$(wc -l < "$f")"; bads(){ local nm="$1"; shift; out="$(fa "$@")"; eq "$nm" "$? $(printf '%s' "$out" | grep -c 'Nothing was recorded') $(wc -l < "$f")" "2 1 $n"; }
+  bads "a text in more than one line of the file needs --line" src/tax.py --from "return x" --to "return 0" "${W[@]}"; bads "a text that is not in the file is refused" src/tax.py --from "nope" --to "x" "${W[@]}"; bads "a wrong line is refused" src/tax.py --from "0.2" --to "0.3" --line 5 "${W[@]}"
+  bads "a fault needs a purpose" src/tax.py --from "0.2" --to "0.3" --why w; bads "a fault needs a reason" src/tax.py --from "0.2" --to "0.3" --purpose p; bads "a copy inside the project is refused" src/tax.py --from "0.2" --to "0.3" --copy "$S/src/copy.py" "${W[@]}"; bads "a file outside the project is refused" ../../IMPORTANT.txt --from do --to x "${W[@]}"
+  bads "two equal texts are no fault" src/tax.py --from "0.2" --to "0.2" "${W[@]}"; bads "a described fault needs its line" src/tax.py --change "drops the check" "${W[@]}"; bads "a line after the end of the file is refused" src/tax.py --change "drops the check" --line 99 "${W[@]}"; echo k > "$S/.env"; bads "a protected file gets no copy with a fault" .env --from k --to l "${W[@]}"
+  out="$(CLAUDE_CODE_SESSION_ID= DD_ROOT="$ROOT" bash "$DDCTL" fault shop add "$S" src/tax.py --from 0.2 --to 0.3 "${W[@]}" --holder $A 2>&1)"; eq "a fault needs the id of the chat" "$? $(printf '%s' "$out" | grep -c 'needs --chat ID')" "2 1"
+  DD_CRASH_AT=fault:after-record fa src/tax.py --from "0.2" --to "0.4" "${W[@]}" >/dev/null 2>&1; eq "a stop right after the record leaves a record and no fault" "$(tail -n 1 "$f" | cut -d, -f2) $(find "$pd/faults" -type f ! -name "FAULTS-*" | wc -l | tr -d ' ')" "OPEN 0"; id="$(tail -n 1 "$f" | cut -d, -f1)"; c fault shop done "$S" "$id" "never made" --holder $A --chat chat-1 >/dev/null
+  chmod 444 "$f"; if [ "$(id -u)" != 0 ]; then fa src/tax.py --from "0.2" --to "0.4" "${W[@]}" >/dev/null 2>&1; fi; eq "with no record there is no fault" "$(find "$pd/faults" -type f ! -name "FAULTS-*" | wc -l | tr -d ' ')" 0; chmod 644 "$f"
+  out="$(fa src/tax.py --from "return x" --to '=HYPERLINK("http://x","y")' --line 5 --why 'a "quote", and a comma' --purpose p)"; x="$(printf '%s\n' "$out" | sed -n 's/^FAULT_COPY //p')"; eq "a cell that starts with = cannot run as a formula, and quotes stay whole" "$(tail -n 1 "$f" | sed 's/.*,"return x",//')" "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\",\"a \"\"quote\"\", and a comma\",\"p\",\"\""; eq "the copy has the exact text" "$(sed -n 5p "$x")" '    =HYPERLINK("http://x","y")'
+  cat > "$SIM/x.py" <<'PY'
+import zipfile,sys,re,html
+z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None
+t=z.read('xl/worksheets/sheet1.xml').decode('utf-8'); import xml.dom.minidom as d
+for n in z.namelist(): d.parseString(z.read(n))
+R=[[html.unescape(c) for c in re.findall(r'<t xml:space="preserve">(.*?)</t>',r)] for r in re.findall(r'<row>(.*?)</row>',t)]
+print(len(R),sorted(set(map(len,R))),'|'.join(R[-1][11:15]))
+PY
+  eq "the spreadsheet is a real .xlsx file with 16 cells in each row, and each text is whole" "$(python3 "$SIM/x.py" "$pd/faults/FAULTS-$A.xlsx")" "$(wc -l < "$f" | tr -d ' ') [16] return x|=HYPERLINK(\"http://x\",\"y\")|a \"quote\", and a comma|p"
+  has "the first fault makes the spreadsheet of the chat, and the next one finds it" "$(c fault shop add "$S" src/tax.py --from 0.2 --to 0.6 "${W[@]}" --holder w7 --chat chat-7; c fault shop add "$S" src/tax.py --from 0.2 --to 0.7 "${W[@]}" --holder w7 --chat chat-7)" "(spreadsheet found: $pd/faults/FAULTS-w7.xlsx)"
+  eq "a worker chat does not write the spreadsheet of all chats" "$(c fault shop merge --holder w7 >/dev/null 2>&1; echo $?) $(python3 "$SIM/x.py" "$pd/FAULTS.xlsx" | grep -c w7)" "2 0"; x="$(cat "$pd"/faults/FAULTS-*.csv | wc -l | tr -d ' ')"
+  has "the main chat puts the spreadsheets of all chats into one" "$(c fault shop merge --holder $A)" "FAULTS_MERGED: the records of 2 chats are in $pd/FAULTS.xlsx"; eq "it has the rows of each chat, with one line of names" "$(python3 "$SIM/x.py" "$pd/FAULTS.xlsx" | cut -d' ' -f1,2)" "$((x-1)) [16]"
+  id="$(sed -n '2p' "$pd/faults/FAULTS-w7.csv" | cut -d, -f1)"; c fault shop done "$S" "$id" "the main chat took it away" --holder $A --chat chat-1 >/dev/null; lacks "the main chat can remove the fault of another chat" "$(c fault shop show)" "FAULT $id "; id="$(sed -n '3p' "$pd/faults/FAULTS-w7.csv" | cut -d, -f1)"; c fault shop done "$S" "$id" x --holder w7 --chat chat-7 >/dev/null
+  check "a spreadsheet reads 16 cells in each row" python3 -c 'import csv,sys; r=list(csv.reader(open(sys.argv[1],encoding="utf-8-sig"))); sys.exit(0 if len(r)>4 and all(len(x)==16 for x in r) and r[0][0]=="id" else 1)' "$f"
+  mkdir -p "$SIM/work"; out="$(fa src/tax.py --from "0.2" --to "0.5" --copy "$SIM/work/tax.py" "${W[@]}")"; id="$(tail -n 1 "$f" | cut -d, -f1)"; eq "with --copy, ddctl only records, and it writes nothing there" "$(printf '%s' "$out" | grep -c "Now make the change in $SIM/work/tax.py, and nowhere else") $(ls "$SIM/work" | wc -l | tr -d ' ')" "1 0"
+  sed 's/0.2/0.5/' "$S/src/tax.py" > "$SIM/work/tax.py"; out="$(c fault shop done "$S" "$id" x --holder $A --chat chat-1 2>&1)"; eq "done stops while that copy still has the fault" "$?" 2; rm -f "$SIM/work/tax.py"; has "and it goes on when the copy is gone" "$(c fault shop done "$S" "$id" x --holder $A --chat chat-1)" "FAULT_REMOVED $id"
+  out="$(c fault - add - app.py --line 3 --change "drops the check" --copy cloud:/w/app.py "${W[@]}" --holder $A --chat chat-1)"; has "work with no project has its own record" "$(cat "$ROOT/faults/FAULTS-$A.csv")" "\"app.py\",\"cloud:/w/app.py\",\"(described)\",\"drops the check\""; has "a list of faults is one row that names the list" "$(c fault - add - faults.txt --list 40 --copy cloud:/w "${W[@]}" --holder $A --chat chat-1; tail -n 1 "$ROOT/faults/FAULTS-$A.csv")" "\"40 faults: this file lists each one"
+  c fault - add - app.py --change x --copy cloud:/w "${W[@]}" --holder $A --chat chat-1 >/dev/null 2>&1; eq "with no project folder, a fault needs its line" "$?" 2; c fault - add - app.py --line 3 --change x "${W[@]}" --holder $A --chat chat-1 >/dev/null 2>&1; eq "and the place of the copy" "$?" 2
+  echo " part 3b: in a team, only the main chat touches the project folder"
+  sec
+  reset_world; export DD_NOW=$T0; S="$HOMEX/code/shop"; mkdir -p "$S/src"; echo one > "$S/src/a.txt"; echo k > "$S/.env"; pd="$ROOT/projects/shop"; c init shop "$S" >/dev/null; c task shop start linked-m 60 "big work" >/dev/null; c ticket shop 20261124-1001-j --goal g --scope other.txt --done d --issuer linked-m --est 30 >/dev/null; c ticket shop 20261124-1002-k --goal g --scope third.txt --done d --issuer linked-m --est 30 >/dev/null
+  c team shop need none "nothing" --holder linked-m >/dev/null; c team shop start --asked "use a team" --chats 2 --judge go "small" --minutes 60 --holder linked-m >/dev/null 2>&1; c team shop join --holder linked-w >/dev/null 2>&1; x="$pd/team/chats/linked-w/work"
+  has "a worker chat gets a copy in its own folder" "$(c team shop get "$S" src/a.txt --holder linked-w 2>&1)" "COPIED src/a.txt"; eq "the copy is the same" "$(cat "$x/src/a.txt")" one; echo two > "$x/src/a.txt"; echo new > "$x/n.txt"
+  out="$(c team shop put src/a.txt src/a.txt "the new text" --holder linked-w 2>&1)"; j="$(printf '%s' "$out" | sed -n 's/^REQUEST \([^:]*\): the main chat (linked-m).*/\1/p')"; eq "a request does not change the project" "$(test -n "$j" && echo asked) $(cat "$S/src/a.txt")" "asked one"
+  has "the main chat sees the request" "$(c team shop wait --seconds 1 --holder linked-m 2>&1)" "JOB $j SUBMITTED"; has "the request says why" "$(cat "$pd/jobs/$j/PROPOSAL.md")" "Why: the new text"
+  out="$(c team shop put n.txt src/a.txt "other text" --holder linked-w 2>&1)"; eq "a second request for the same file waits for the first one (exit 4)" "$? $(printf '%s' "$out" | grep -c 'FILE_BUSY src/a.txt')" "4 1"
+  c apply shop "$j" "$S" --holder linked-w >/dev/null 2>&1; eq "a worker chat cannot apply its own request" "$? $(cat "$S/src/a.txt")" "4 one"; echo b > "$S/src/b.txt"; out="$(c keep "$S" src/b.txt --note x --holder linked-w 2>&1)"; eq "a worker chat cannot edit the project by itself" "$?" 4
+  c prefs set linked_apply auto >/dev/null; c apply shop "$j" "$S" --holder linked-m >/dev/null 2>&1; out="$(c team shop get "$S" src/a.txt --holder linked-w 2>&1)"; eq "while the main chat writes, nobody gets a copy (exit 4)" "$? $(printf '%s' "$out" | grep -c PROJECT_BUSY)" "4 1"; c finish shop "$j" 0 APPLIED --holder linked-m >/dev/null 2>&1; eq "the main chat puts the file into the project" "$(cat "$S/src/a.txt")" two
+  has "a new file is a request too" "$(c team shop put n.txt docs/n.txt "a note" --holder linked-w 2>&1; cat "$pd"/jobs/*-put-linked-w-2/CHANGES.txt 2>/dev/null || cat "$pd"/jobs/*-put-linked-w-*/CHANGES.txt)" "NEW - $(h "$x/n.txt") docs/n.txt"
+  for n in "../../x" "/etc/passwd" ".env"; do id="$(ls "$pd/jobs" | wc -l)"; c team shop put n.txt "$n" "why" --holder linked-w >/dev/null 2>&1; eq "a request for $n is refused" "$? $(ls "$pd/jobs" | wc -l)" "2 $id"; done; c team shop put ../../../../TASK t.txt "why" --holder linked-w >/dev/null 2>&1; eq "a request takes files only from the folder of the chat" "$?" 2; c team shop put n.txt t.txt " " --holder linked-w >/dev/null 2>&1; eq "a request needs a reason" "$?" 2
+  ln -s "$HOMEX/IMPORTANT.txt" "$S/l.txt"; c team shop get "$S" l.txt --holder linked-w >/dev/null 2>&1; eq "a copy comes only from the project" "$? $(test -e "$x/l.txt" && echo there || echo none)" "2 none"; rm -f "$S/l.txt"; has "a protected file gives no copy" "$(c team shop get "$S" .env --holder linked-w 2>&1; ls "$x/.env" 2>&1)" "NOT_KEPT .env"; mkdir -p "$pd/team/chats/linked-z/work"; echo z > "$pd/team/chats/linked-z/work/n.txt"; c team shop put n.txt t.txt "why" --holder linked-z >/dev/null 2>&1; eq "a chat outside the team sends no request" "$?" 2
+  echo three > "$S/src/a.txt"; echo mine > "$x/src/a.txt"; j="$(c team shop put src/a.txt src/a.txt "again" --holder linked-w 2>&1 | sed -n 's/^REQUEST \([^:]*\):.*/\1/p')"; c apply shop "$j" "$S" --holder linked-m >/dev/null 2>&1; eq "a file that changed after the copy is not written over (exit 6)" "$? $(cat "$S/src/a.txt")" "6 three"
+  echo " a team gets smaller when the rest of the plan needs fewer chats"
+  sec
+  reset_world; export DD_NOW=$T0; S="$HOMEX/code/shop"; mkdir -p "$S"; echo one > "$S/a.txt"; pd="$ROOT/projects/shop"; c init shop "$S" >/dev/null; c task shop start linked-m 170 "big work" >/dev/null
+  for n in 1 2 3 4; do c ticket shop "20261124-100$n-p" --goal g --scope "p$n.txt" --done d --issuer linked-m --est 60 >/dev/null; done; c ticket shop 20261124-1005-q --goal g --scope q.txt --done d --issuer linked-m --est 60 --depends 20261124-1001-p --depends 20261124-1002-p --depends 20261124-1003-p --depends 20261124-1004-p >/dev/null
+  tm(){ local w="$1"; shift; c team shop "$@" --holder "$w" 2>&1; }; tm linked-m need none "nothing" >/dev/null; tm linked-m start --asked "use a team" --chats 4 --judge go "clear" --minutes 170 >/dev/null; for n in 1 2 3 4; do tm "linked-$n" join >/dev/null; done
+  fin(){ local d="$pd/jobs/20261124-100$1-p"; mkdir -p "$d/files"; echo x > "$d/files/p$1.txt"; echo "NEW - $(h "$d/files/p$1.txt") p$1.txt" > "$d/CHANGES.txt"; echo "# P" > "$d/PROPOSAL.md"; echo d > "$d/changes.patch"; c seal shop "20261124-100$1-p" 0 --holder "linked-$1" >/dev/null 2>&1; c prefs set linked_apply auto >/dev/null; c apply shop "20261124-100$1-p" "$S" --holder linked-m >/dev/null 2>&1; c finish shop "20261124-100$1-p" 0 APPLIED --holder linked-m >/dev/null 2>&1; }
+  for n in 1 2 3 4; do c claim shop "20261124-100$n-p" "linked-$n" 60 >/dev/null; done; lacks "while 4 jobs run at the same time, 4 chats are not too many" "$(tm linked-m wait --seconds 1)" "TEAM_SIZE"
+  tm linked-m dismiss linked-1 "x" >/dev/null; eq "a chat that works on a job is not closed" "$? $(tm linked-m show | grep -c linked-1)" "2 $(tm linked-m show | grep -c linked-1)"; for n in 1 2 3 4; do fin $n; done; eq "the 4 parts are in the project" "$(ls "$S" | tr '\n' ' ')" "a.txt p1.txt p2.txt p3.txt p4.txt "
+  c claim shop 20261124-1005-q linked-3 60 >/dev/null; out="$(tm linked-m wait --seconds 1)"; has "when one job is left, the main chat hears that 3 chats are too many" "$out" "TEAM_SIZE: 4 chats are in the team, and the rest of the plan can use 1 at the same time, so 3 are too many: linked-1 linked-2 linked-4."; lacks "the same line comes one time" "$(tm linked-m wait --seconds 1)" "TEAM_SIZE"
+  tm linked-2 dismiss linked-1 "x" >/dev/null; eq "only the main chat closes a chat" "$?" 2; has "the main chat closes an idle chat" "$(tm linked-m dismiss linked-1 "one part is left")" "TEAM_DISMISSED linked-1"; out="$(tm linked-1 wait --seconds 1)"; eq "that chat hears why, and it ends its turn (exit 7)" "$? $out" "7 TEAM_DISMISSED: one part is left. The rest of the plan needs fewer chats. End your turn"
+  has "a closed chat can come back when the main chat wants it" "$(tm linked-1 join)" "TEAM JOINED linked-1"; eq "the click for the team stays the limit" "$(tm linked-5 join >/dev/null; echo $?)" 2
+  for n in 6 7 8; do c ticket shop "20261124-100$n-r" --goal g --scope "r$n.txt" --done d --issuer linked-m --est 90 >/dev/null; done; for n in 1 2 4; do tm linked-m dismiss "linked-$n" "x" >/dev/null; done; c claim shop 20261124-1006-r linked-2 30 >/dev/null 2>&1; eq "a closed chat takes no job" "$?" 4; export DD_NOW=$((T0+500)); tm linked-m show >/dev/null; c step shop "look at the rest of the plan" --holder linked-m >/dev/null
+  export DD_NOW=$((T0+700)); c step shop "look at the rest of the plan" --holder linked-m >/dev/null; has "when the plan grows, the main chat hears that more chats help" "$(tm linked-m wait --seconds 1)" "TEAM_SIZE: 1 chats are in the team, and the rest of the plan can use 4: 3 more"
+  echo " the index of a large project"
+  sec
+  reset_world; export DD_NOW=$T0; S="$HOMEX/code/big shop"; mkdir -p "$S/src" "$S/node_modules/x"; printf 'def handler(a):\n    return a\nclass Shop:\n' > "$S/src/a b.py"; printf 'x\n## Prices: all\r\n' > "$S/no.md"; echo 'function hidden() {' > "$S/node_modules/x/i.js"; printf 'def key_1():\n' > "$S/.env"; pd="$ROOT/projects/big-shop"
+  head -c 1500000 /dev/zero > "$S/data.bin"; lacks "a project below 1.5 MB needs no index" "$(c begin "$S" $A "x" no.md 2>&1)" "MAP_DUE"; c task big-shop "done" --holder $A >/dev/null; c prefs set map_size 1KB >/dev/null; has "a smaller map_size counts at once" "$(c begin "$S" $A "x" no.md 2>&1)" "MAP_DUE"; c task big-shop "done" --holder $A >/dev/null; c prefs set map_size 1.5MB >/dev/null; c begin "$S" $A "x" no.md >/dev/null 2>&1; c task big-shop "done" --holder $A >/dev/null; head -c 100000 /dev/zero > "$S/more.bin"; lacks "the size is measured one time a day" "$(c begin "$S" $A "x" no.md 2>&1)" "MAP_DUE"; c task big-shop "done" --holder $A >/dev/null
+  export DD_NOW=$((T0+90000)); has "above 1.5 MB, begin asks for the index" "$(c begin "$S" $A "x" no.md 2>&1)" "MAP_DUE: this project is larger than map_size (1.5MB). Make its index"; c task big-shop "done" --holder $A >/dev/null; c prefs set map_size off >/dev/null; lacks "with map_size off, it does not ask" "$(c begin "$S" $A "x" no.md 2>&1)" "MAP_DUE"; c task big-shop "done" --holder $A >/dev/null
+  c prefs set map_size 1.5MB >/dev/null; eq "with no index, find says so" "$(c map big-shop --find x >/dev/null 2>&1; echo $?)" 2; out="$(c map big-shop "$S" 2>&1)"; has "map counts the files and the names" "$out" "MAP_READY: 5 files, 1.5 MB, 3 names with their lines"
+  eq "find gives the file and the line of a function" "$(c map big-shop --find HANDLER)" "src/a b.py:1: def handler(a):"; eq "find gives a heading" "$(c map big-shop --find prices)" "no.md:2: ## Prices: all"; eq "installed packages are not in the index" "$(c map big-shop --find hidden)" "NOT_IN_THE_INDEX"; eq "a protected file is in the index with its name only" "$(c map big-shop --find key_1) $(c map big-shop --find .env)" "NOT_IN_THE_INDEX .env (13 bytes)"
+  c task big-shop "done" --holder $A >/dev/null; lacks "with an index, begin does not ask again" "$(c begin "$S" $A "x" no.md 2>&1)" "MAP_DUE"; touch -d "@$T0" "$S/src/a b.py"; c map big-shop "$S" >/dev/null; printf 'def newer(a):\n' > "$S/src/a b.py"; touch -d "@$((T0+5))" "$S/src/a b.py"; c map big-shop "$S" >/dev/null; eq "a changed file is read again" "$(c map big-shop --find newer) $(c map big-shop --find handler)" "src/a b.py:1: def newer(a): NOT_IN_THE_INDEX"
+  eq "a deleted file leaves the index" "$(rm "$S/no.md"; c map big-shop "$S" >/dev/null; c map big-shop --find prices)" "NOT_IN_THE_INDEX"; mkdir -p "$HOMEX/code/other shop"; echo o > "$HOMEX/code/other shop/o.txt"; c map big-shop "$HOMEX/code/other shop" >/dev/null 2>&1; eq "the index of a project takes no other folder (exit 3)" "$?" 3
+  eq "sizes with a point: 1.5MB, 0.5 GB and 2.25kb" "$(c_bytes 1.5MB) $(c_bytes "0.5 GB") $(c_bytes 2.25kb)" "1572864 536870912 2304"; eq "a size that is too large or has two points gives the default" "$(c_bytes 40000000000GB) $(c_bytes 1.2.3MB) $(c_bytes 0.0MB)" "1073741824 1073741824 1073741824"
+  echo " part 4: Turbo Mode"
+  sec
+  reset_world; export DD_NOW=$T0; S="$HOMEX/code/shop"; mkdir -p "$S/src"; echo a > "$S/src/a.txt"; pd="$ROOT/projects/shop"; c init shop "$S" >/dev/null; f="$ROOT/PREFERENCES.md"; x="$(h "$f")"
+  tu(){ c turbo shop "$@" --holder $A 2>&1; }; on(){ local l="$1"; shift; tu on "$l" --asked "go turbo" "$@"; }
+  out="$(tu show)"; has "show gives your limits" "$out" "YOUR LIMITS: 4 agents, 500000 tokens, 4 worker chats, 4 hours (mode: 0 agents at the same time)"; has "2x is two times your limits" "$out" "LEVEL 2x: 8 agents, 1000000 tokens, 8 worker chats, 8 hours"
+  has "4x is four times your limits, and never more than 16 chats" "$out" "LEVEL 4x: 16 agents, 2000000 tokens, 16 worker chats, 16 hours"; has "full is the most that the app and the plugin permit" "$out" "$(grep -E '^LEVEL full: (64|32) agents, no token limit, 16 worker chats, 168 hours$' <<< "$out" | head -n 1 | grep . || echo MISSING)"
+  out="$(on full)"; eq "Turbo needs a task" "$? $(printf '%s' "$out" | grep -c 'not active')" "2 1"; c task shop start $A 60 "big work" >/dev/null; out="$(on full)"; eq "with no plan, Turbo has no known gain, and nothing starts" "$? $(printf '%s' "$out" | grep -c TURBO_NO_GAIN) $(test -f "$ROOT/TURBO.ASK" && echo asked || echo no)" "2 1 no"
+  c ticket shop 20261124-1001-a --goal g --scope a.txt --done d --issuer m --est 5 >/dev/null; out="$(on full)"; eq "a plan with one job gets no Turbo" "$? $(printf '%s' "$out" | grep -c '^NO_GAIN: the plan has at most 1 jobs')" "2 1"; has "the word of the user is stronger" "$(on 2x --anyway "I want it")" "TURBO_CONFIRM"
+  for n in 2 3 4 5 6; do c ticket shop "20261124-100$n-p" --goal g --scope "p$n.txt" --done d --issuer m --est 30 >/dev/null; done; out="$(c turbo shop on full --holder $A 2>&1)"; eq "only the words of the user start Turbo" "$? $(printf '%s' "$out" | grep -c 'only the user starts Turbo')" "2 1"
+  out="$(on full)"; rc=$?; code="$(printf '%s' "$out" | sed -n 's/.*--confirmed \([0-9a-f]*\)\. For.*/\1/p')"; eq "the first call starts nothing and asks" "$rc $(printf '%s' "$out" | grep -c '^OPTION: ') $(test -f "$ROOT/TURBO" && echo on || echo off)" "2 4 off"; has "the question says how many jobs can run at the same time" "$out" "Gain: up to 6 jobs can run at the same time, and your settings start 0 agents"
+  out="$(on 4x --confirmed "$code")"; eq "an answer in the first 3 seconds is no click" "$? $(test -f "$ROOT/TURBO" && echo on || echo off)" "2 off"; export DD_NOW=$((T0+10)); out="$(on 4x --confirmed 00000000)"; eq "a wrong code is refused" "$?" 2
+  out="$(on 4x --confirmed "$code")"; has "after the click, the level of the click counts" "$out" "TURBO ON 4x for $A until 2026-11-19T03:06Z: 16 agents, 2000000 tokens, 16 worker chats, 16 hours"; has "it says how many agents the plan can use" "$out" "USE: 6 agents at most"
+  has "workers gives the higher number" "$(c workers eco --holder $A)" "workers=16 mode=turbo 4x"; has "the token limit is higher" "$(c tokens shop show --holder $A)" "limit=2000000"; has "the hours are higher" "$(c run shop show)" "hours: 16 (prompt)"; has "another chat keeps the limits" "$(c workers eco --holder $B)" "workers=0 mode=eco"
+  has "a complex job gets the larger model" "$(c model complex --holder $A)" "model=opus"; eq "the settings file stays as it is" "$(h "$f")" "$x"; has "the click is in the log" "$(cat "$pd/LOG.md")" "TURBO_ON 4x by $A, on a click of the user"; out="$(on full --confirmed "$code")"; eq "a click counts one time" "$?" 2
+  has "show says that it is on" "$(tu show)" "TURBO ON: level 4x until 2026-11-19T03:06Z"; has "while Turbo is on, show still gives your own limits" "$(tu show)" "YOUR LIMITS: 4 agents, 500000 tokens"
+  c task shop "done" --holder $A >/dev/null; has "Turbo ends with the task" "$(c workers eco --holder $A)" "workers=0 mode=eco"; c task shop start $A 60 "more" >/dev/null; code="$(on 2x | sed -n 's/.*--confirmed \([0-9a-f]*\)\. For.*/\1/p')"; export DD_NOW=$((T0+20))
+  on 2x --confirmed "$code" --workers 7 --tokens none --chats 5 --hours 3 >/dev/null; has "own numbers of the user count" "$(c workers --holder $A)" "workers=7 mode=turbo 2x"; has "no token limit" "$(c tokens shop show --holder $A)" "limit=none"; has "off ends it at once" "$(tu off)" "TURBO OFF $A"; has "after off, the settings count again" "$(c workers --holder $A)" "workers=0 mode=eco"; eq "off with no Turbo says so" "$(tu off)" "TURBO OFF already"
+  code="$(on 2x | sed -n 's/.*--confirmed \([0-9a-f]*\)\. For.*/\1/p')"; export DD_NOW=$((T0+30)); on 2x --confirmed "$code" --hours 2 >/dev/null; export DD_NOW=$((T0+31+7200)); has "Turbo ends when its hours are over" "$(c workers --holder $A)" "workers=0 mode=eco"; export DD_NOW=$((T0+40)); c task shop pause "break" >/dev/null; has "a pause ends it" "$(c workers --holder $A)" "workers=0 mode=eco"; c task shop take $A 60 >/dev/null
+  for n in "--workers 65" "--workers 0" "--workers -3" "--chats 17" "--hours 169" "--tokens 5" "--tokens x" "--hours 1.5"; do out="$(on 2x $n)"; eq "Turbo with $n is refused" "$? $(printf '%s' "$out" | grep -c TURBO_CONFIRM)" "2 0"; done; out="$(on 8x)"; eq "an unknown level is refused" "$? $(printf '%s' "$out" | grep -c TURBO_CONFIRM)" "2 0"
+  printf 'on %s %s %s full max_workers=9999 team_max_chats=99 worker_token_limit=-1 max_prompt_hours=x a[$(touch${IFS}%s/HIT)]=1\n' "$((T0+40))" "$A" "$((T0+90000))" "$SIM" >> "$ROOT/TURBO"; has "a Turbo line that someone changed by hand goes above no fixed limit" "$(c workers --holder $A)" "workers=4 mode=turbo full"; check "and it runs nothing" test ! -e "$SIM/HIT"; tu off >/dev/null
+  c prefs set enable_user_prompt_to_override_max_prompt_hours off >/dev/null; has "with that setting off, the hours stay at your maximum" "$(tu show)" "LEVEL full: $( [ "$(sed -n 's/^MemTotal: *\([0-9]*\) kB$/\1/p' /proc/meminfo)" -le 4300000 ] && echo 32 || echo 64) agents, no token limit, 16 worker chats, 4 hours"
+  c prefs set plan max5 >/dev/null; has "Full Turbo names the model Fable when the plan has it" "$(tu show)" "and the model Fable with no question"
+  echo " part 5: two connected chats"
+  sec
+  reset_world; export DD_NOW=$T0; mkdir -p "$HOMEX/code/web" "$HOMEX/code/shop"; echo w > "$HOMEX/code/web/i.html"; echo s > "$HOMEX/code/shop/s.txt"; c init web "$HOMEX/code/web" >/dev/null; c init shop "$HOMEX/code/shop" >/dev/null; c task web start $B 60 "build the page" >/dev/null; c task web next "write i.html with the prices" --holder $B >/dev/null
+  pa(){ c pair shop "$@" --holder $A 2>&1; }; pb(){ c pair web "$@" --holder $B 2>&1; }
+  out="$(pa open)"; eq "only the words of the user open a connection" "$? $(test -d "$ROOT/pairs" && echo there || echo none)" "2 none"; out="$(pa open --asked "connect my chats")"; code="$(printf '%s' "$out" | sed -n 's/^PAIR_OPEN \([0-9a-f]\{6\}\): .*/\1/p')"; check "open gives a code of 6 characters" test -n "$code"
+  pb join "$code" >/dev/null; eq "the second chat needs the words of the user too" "$?" 2; c pair shop join "$code" --asked x --holder $A >/dev/null 2>&1; eq "a chat does not connect to itself" "$?" 2; pb share "$code" "hello" >/dev/null; eq "a chat that did not join cannot write" "$?" 2
+  out="$(pb join "$code" --asked "connect")"; has "after the join, the second chat knows the first one" "$out" "OTHER CHAT: $A, project shop"; has "the first chat knows the task and the next step of the second one" "$(pa show "$code")" "ITS TASK: build the page | next: write i.html with the prices"
+  has "a text goes on the board" "$(pa share "$code" "VAT is 20 percent" --kind memory)" "SHARED 1 (memory) with $B"; has "the other chat hears of it at its next step" "$(c step web "write the footer of the page" --holder $B)" "PAIR $code: 1 new from the connected chat: ddctl pair web inbox $code --holder $B"
+  eq "it reads the text one time" "$(pb inbox "$code") / $(pb inbox "$code")" "1 from $A (memory, 2026-11-18T11:06Z): VAT is 20 percent / NO_MESSAGES"; eq "a chat does not get its own texts" "$(pa inbox "$code")" "NO_MESSAGES"; pb share "$code" "Which currency?" --kind question >/dev/null; has "wait gives a new text at once" "$(pa wait "$code" --seconds 5)" "2 from $B (question"
+  eq "the board has both texts" "$(pa board "$code" | wc -l | tr -d ' ')" 2; c pair shop board "$code" --holder linked-x >/dev/null 2>&1; eq "a third chat cannot read the board" "$?" 2; c pair web join "$code" --asked x --holder linked-x >/dev/null 2>&1; eq "a third chat cannot join" "$?" 2
+  pa share "$code" "$(printf 'k%.0s' {1..501})" >/dev/null; eq "a text of more than 500 characters is refused" "$?" 2; pa share "$code" "AKIA""ABCDEFGHIJKLMNOP" >/dev/null; eq "a key does not go on the board" "$?" 2; pa share "$code" "  " >/dev/null; eq "an empty text is refused" "$?" 2
+  has "a new chat can take the place of one that stopped" "$(c pair web join "$code" --asked "go on" --instead-of $B --holder linked-n 2>&1)" "PAIR_JOINED $code"; pb inbox "$code" >/dev/null; eq "the chat that was replaced is out" "$?" 2; has "the new chat reads what the old one did not know was there" "$(c pair web inbox "$code" --holder linked-n)" "1 from $A"
+  has "the connection does not open the files of the other project" "$(c link shop get web "$HOMEX/code/web" i.html --holder $A 2>&1)" "does not allow project shop to read"; has "end ends it for both" "$(pa end "$code")" "PAIR_ENDED $code"; c pair web inbox "$code" --holder linked-n >/dev/null 2>&1; eq "after the end, no chat reads the board" "$?" 2; eq "and this chat is not connected any more" "$(pa show)" "PAIR none: this chat is not connected"
+  code="$(pa open --asked x --days 2 | sed -n 's/^PAIR_OPEN \([0-9a-f]\{6\}\): .*/\1/p')"; export DD_NOW=$((T0+3700)); out="$(pb join "$code" --asked x)"; eq "a code older than 60 minutes does not connect" "$? $(printf '%s' "$out" | grep -c 'older than 60 minutes')" "2 1"; export DD_NOW=$((T0+3600)); pb join "$code" --asked x >/dev/null; export DD_NOW=$((T0+2*86400)); pb share "$code" "late" >/dev/null; eq "a connection ends by itself after its days" "$?" 2
+  for x in "../../x" "ABCDEF" "12345" "" "zzzzzz"; do pa inbox "$x" >/dev/null; eq "the code '$x' is refused" "$?" 2; done; for x in 0 31 -1 x 1e3; do pa open --asked y --days "$x" >/dev/null; eq "a connection of '$x' days is refused" "$?" 2; done
+  unset DD_NOW; eq "nothing outside the root and project changed in phase 25" "$(rm -rf "$HOMEX/code/web" "$HOMEX/code/shop"; outside_hash)" "$OUT0"
+}
 case "${1:-all}" in
-  phase1) phase1;; phase2) phase2;; phase3) phase3;; phase4) phase4;; phase5) phase5;; phase6) phase6;; phase7) phase7;; phase8) phase8;; phase9) phase9;; phase10) phase10;; phase11) phase11;; phase12) phase12;; phase13) phase13;; phase14) phase14;; phase15) phase15;; phase16) phase16;; phase17) phase17;; phase18) phase18;; phase19) phase19;; phase20) phase20;; phase21) phase21;; random) random_sim "${2:-100}";; random-bridge) random_bridge "${2:-50}";;
-  all) phase1; phase2; phase3; phase4; phase5; phase6; phase7; phase8; phase9; phase10; phase11; phase12; phase13; phase14; phase15; phase16; phase17; phase18; phase19; phase20; phase21; random_sim "${2:-100}"; random_bridge "${2:-50}";;
+  phase1) phase1;; phase2) phase2;; phase3) phase3;; phase4) phase4;; phase5) phase5;; phase6) phase6;; phase7) phase7;; phase8) phase8;; phase9) phase9;; phase10) phase10;; phase11) phase11;; phase12) phase12;; phase13) phase13;; phase14) phase14;; phase15) phase15;; phase16) phase16;; phase17) phase17;; phase18) phase18;; phase19) phase19;; phase20) phase20;; phase21) phase21;; phase22) phase22;; phase23) phase23;; phase24) phase24;; phase25) phase25;; random) random_sim "${2:-100}";; random-bridge) random_bridge "${2:-50}";;
+  all) phase1; phase2; phase3; phase4; phase5; phase6; phase7; phase8; phase9; phase10; phase11; phase12; phase13; phase14; phase15; phase16; phase17; phase18; phase19; phase20; phase21; phase22; phase23; phase24; phase25; random_sim "${2:-100}"; random_bridge "${2:-50}";;
 esac
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

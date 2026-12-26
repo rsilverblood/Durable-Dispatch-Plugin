@@ -4,7 +4,9 @@ Read by a session that reads, explains or changes a setting in PREFERENCES.md, o
 
 `Durable-Dispatch/PREFERENCES.md` explains itself, so that the user can read and edit it by hand: a header says how to edit it, and help lines above each setting say what it does, the options and what they mean, the unit, the default and an example. Lines that start with `##` are ddctl's help: `ddctl init-root` writes them again at each update. Lines that start with one `#`, and text after `#` on a value line, are the user's own comments: ddctl never changes them. `ddctl prefs --check` names each line that ddctl cannot read, and prints a `NOTE` line for settings that work against each other. `ddctl prefs set` refuses a value that is not an option or is out of range, keeps the user's comments, and records the change in `PREFERENCES-LOG.md`. `ddctl prefs --classes` says for each setting if ddctl enforces it, signals it, or only stores it.
 
-**A settings file with no read right.** When this user account cannot read PREFERENCES.md, ddctl cannot know the user's limits. `seal`, `accept`, `apply`, `purge`, `result` and `results` then stop and change nothing. The other commands use the default of each setting and print one note. `ddctl index` prints a `PREFS` line, `ddctl prefs --check` prints `NOREAD`, and `init-root` and `prefs set` leave the file as it is. Tell the user in one line to give the file its read right back. Do not replace the file.
+**A settings file that ddctl cannot use.** The file has no read right, is a folder, has more than 200,000 characters, or has no setting that ddctl can read (for example after a power cut). ddctl then cannot know the user's limits: `seal`, `accept`, `apply`, `purge`, `result` and `results` stop and change nothing. The other commands use the default of each setting and print one note. `ddctl index` prints a `PREFS` line, `ddctl prefs --check` prints `NOREAD`, and `init-root` and `prefs set` leave the file as it is. Each line ends with what to do. Tell the user that in one line. Do not replace the file yourself.
+
+**A settings file saved as UTF-16** (`UTF16`, some editors name it Unicode). ddctl reads the settings, but does not write to the file. Ask the user to save it as UTF-8.
 
 | Key | Values | Who acts on it |
 |---|---|---|
@@ -13,6 +15,11 @@ Read by a session that reads, explains or changes a setting in PREFERENCES.md, o
 | `opus_effort` | auto, medium, high, xhigh, max | `ddctl model`: the effort of each worker on Opus. auto: medium for complex work, high for security work and the hardest work. xhigh is Extra in the app. Default auto |
 | `mode` | eco (0 workers), normal (4), fast (8), auto | you (`references/protocol.md`, section 0) |
 | `max_workers` | a number | ddctl workers: your limit for parallel workers in one chat session. Each chat session has this limit for itself |
+| `team_max_chats` | 1 to 16 | `ddctl team start`: your limit for the worker chats of one team, without the main chat. Above it, ddctl starts nothing before a click of the user. The plugin has a fixed limit of 16. Default 4 |
+| `team_default_chats` | auto, or 1 to 16 | `ddctl team start`: the number of worker chats when the user names none. `auto`: the lowest number that comes within 10% of the best time (`ddctl team <id> map`). A number: at most this many. Never above `team_max_chats`. Default auto |
+| `team_verify_plan` | true, false, auto | `ddctl team start` and you: if the user confirms the plan in a dialog. `auto`: you judge, and ddctl logs why (`references/team.md`). Default auto |
+| `ask_priorities` | true, false, auto | you, and the `PRIORITIES_DUE` line of ddctl: if you ask what matters most at the start of each chat (`references/decisions.md`). Default true |
+| `help_line` | true, false | you: if the first reply of each chat ends with the two lines of `references/help.md`. `ddctl route` prints it. Default true |
 | `worker_token_limit` | a number, or none | `ddctl tokens` and you: the tokens that the workers of one chat session may use in all (`references/protocol.md`, section 0). Default 500000 |
 | `exceed_worker_token_limit` | ask, stop | at the limit, `ask`: you ask the user before you start another worker. `stop`: ddctl refuses a new ticket |
 | `route` | conditions, always | SKILL.md: with `conditions`, small work gets a restore point (`ddctl keep`) and no other records. `ddctl route` and `ddctl keep` print the three route values and `linked_apply` in one line |
@@ -33,7 +40,8 @@ Read by a session that reads, explains or changes a setting in PREFERENCES.md, o
 | `test_patterns` | name patterns, or none | ddctl: more names of test files and test folders, for the rule that no job deletes a test without the user's yes. A pattern with `/` is compared with the whole path |
 | `archive_after_days` | days | ddctl archive |
 | `size_warn` | a size, such as 1GB | ddctl: the size that starts a purge check (`references/protocol.md`, section 8). A value of 0 counts as the default |
+| `map_size` | a size such as 1.5MB, or off | ddctl: the size of a project from which `ddctl begin` prints `MAP_DUE` (`references/saving.md`). Default 1.5MB |
 | `enable_auto_purge` | enable, disable, ask | ddctl and you: the `PURGE`, `PURGE_ASK` and `SIZE` lines (`references/protocol.md`, section 8) |
 | `auto_purge_days` | days | ddctl: the cutoff of each purge with `--auto`. A value that is not from 1 to 36500 counts as off |
-| `real_world_results` | on, off | ddctl: `off` (the default) records no entry (`SKILL.md`, "Real-world results") |
+| `real_world_results` | on, off | ddctl: `off` (the default) records no entry (`references/results.md`) |
 | `results_reading` | measure, ask, never | ddctl and you: who can read the results folder with `ddctl results` |

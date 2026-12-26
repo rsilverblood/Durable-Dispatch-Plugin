@@ -1,13 +1,13 @@
 ---
 name: durable-dispatch
-description: Makes file changes on the user's computer undoable, and multi-step work resumable. Saves files before each edit, backs up larger changes, records the next step, and checks file transfers by hash. Use when a task changes files in a connected folder, spans more than one chat, sends a file from the cloud workspace to the computer, or when the user asks to undo a change, to resume, or what work is open.
+description: Makes file changes on the user's computer undoable, and multi-step work resumable. Saves files before each edit, backs up larger changes, records the next step, and checks file transfers by hash. Use when a task changes files in a connected folder, spans more than one chat, sends a file from the cloud workspace to the computer, or when the user asks to undo a change, to resume, what work is open, to set up Durable Dispatch, or for chats that work together.
 ---
 
 # Durable dispatch
 
-Goal: finish each task with no lost work and the least usage. When the two conflict, losing no work comes first, then less usage, then speed. Any session can stop at any moment, also at a usage limit, so each step must be one that a new session can continue from the records.
+Goal: finish each task with no lost work and the least usage. When the two conflict, losing no work comes first, then less usage, then speed. Any session can stop at any moment, so each step must be one that a new session can continue from the records.
 
-ddctl, the script in `scripts/`, does the exact file work and refuses unsafe paths. You decide, review and test. Run it as `bash "<Durable-Dispatch>/bin/ddctl" <command>`. `ddctl help` lists each command. Exit codes: 0 done, 1 rejected, 2 refused or bad input (the message says what to do), 3 wrong project folder, 4 held by another session, 5 conflict, 6 drift or unsafe path, 7 a time limit is reached.
+ddctl, the script in `scripts/`, does the exact file work and refuses unsafe paths. Run it as `bash "<Durable-Dispatch>/bin/ddctl" <command>`. `ddctl help` lists each command. Exit codes: 0 done, 1 rejected, 2 refused or bad input (the message says what to do), 3 wrong project folder, 4 held by another session, 5 conflict, 6 drift or unsafe path, 7 a time limit is reached.
 
 ## Size the task
 
@@ -28,7 +28,9 @@ ddctl, the script in `scripts/`, does the exact file work and refuses unsafe pat
 - the session is linked and `linked_apply` is not `auto`
 - the session is unlinked and a file must change
 
-**The size only goes up.** When work passes a cutoff, needs a worker or a second sitting, move it up at once, and say so in one line. When unsure between two sizes, take the larger one. "No protocol" from the user means a question-size task for this request.
+**More chats and agents only with a gain.** Long runs, agents, teams and Turbo raise the usage dramatically. Use one chat unless parts can run at the same time and that is much faster. Close what is idle.
+
+**The size only goes up.** When work passes a cutoff, needs a worker or a second sitting, move it up at once, and say so in one line. When unsure between two sizes, take the larger one. "No protocol" means a question-size task for this request.
 
 ## Roles
 
@@ -38,106 +40,110 @@ ddctl, the script in `scripts/`, does the exact file work and refuses unsafe pat
 | Linked session | Its workspace is in Anthropic's cloud, and a `mcp__remote-devices__device_bash` call works. | The work of a desktop session, through that shell, as `linked_apply` allows. |
 | Unlinked session | Its workspace is in Anthropic's cloud, and `device_bash` is missing or does not answer after one retry. | It only proposes (`references/protocol.md`, section 9). |
 
-Only a call shows the role: run `ls $HOME/mnt` once, and retry once when it fails. Each session with a cloud workspace reads `references/cloud.md` once. A session that only proposes may read user files, writes only inside the Durable-Dispatch folder, and calls its work "proposed". The user cannot see roles, so say "start a chat with the folders connected while the computer is on", not "open a desktop session".
+Only a call shows the role: run `ls $HOME/mnt` once, and retry once when it fails. A session that only proposes may read user files, writes only inside the Durable-Dispatch folder, and calls its work "proposed". The user cannot see roles, so say "start a chat with the folders connected while the computer is on", not "open a desktop session".
 
 ## Resume check
 
-Do this for small work with records, for one job and for a plan, and when the user says a resume phrase or asks about open work.
+Do this for one job and for a plan, and when the user says a resume phrase or asks about open work. For small work with records, `ddctl begin` does it.
 
-**Scope.** The records hand work from one session to the next. They are not a memory of other chats, so read only the records of the project of the current request: the folder that the user names or that the work changes. When a resume phrase names no project, run `ddctl index --names` and ask which project, also when only one is listed. Ask before you read a record that you are not sure belongs to this request. Run a bare `ddctl index` only for a daily digest that the user set up.
+**Scope.** The records hand work from one session to the next. They are not a memory of other chats, so read only the records of the project of the current request: the folder that the user names or that the work changes. When a resume phrase names no project, run `ddctl index --names` and ask which project, also when only one is listed. Other projects are closed without a permission (`references/links.md`). Ask before you read a record that you are not sure belongs to this request. Run a bare `ddctl index` only for a daily digest that the user set up.
 
-1. Find the `Durable-Dispatch` folder: a connected folder of that name, or one inside a connected folder (in `device_bash`: `$HOME/mnt/<folder>`). A cloud session also looks in `references/cloud.md`, "Find the folder". With no folder, set it up for file work (`references/install.md`), and for a question say that no work is open.
-2. Check `ddctl version`. If it does not print `ddctl 1.22.0`, install it first (`references/install.md`). An older script prints all projects in the next step. Then run `ddctl index <id>`. An empty output means no open work.
-3. In a desktop or linked session, also run `ddctl archive <id>`, unless the project has no records yet. If the app refuses a chain of ddctl commands, run them one at a time.
-4. Act on each line that `ddctl index <id>` prints: `OPEN`, `TASK`, `INTERRUPTED_TASK`, `HANDOFF_TASK`, `YIELDED_TASK`, `YIELDED_JOB`, `WAITING_TASK`, `WAITING_JOB`, `PAUSED_TASK`, `STALE`, `PURGE_ASK`, `PURGE`, `SIZE`, `STILL_OVER`, `PREFS`, `RUN` and `RUN_LIMIT`. `references/index-lines.md` says what to do for each.
+1. Find the `Durable-Dispatch` folder: a connected folder of that name, or one inside a connected folder (in `device_bash`: `$HOME/mnt/<folder>`). A cloud session also looks in `references/cloud.md`, "Find the folder". With no folder, or an empty one, set it up for file work (`references/install.md`), and for a question say that no work is open.
+2. Check `ddctl version`. If it does not print `ddctl 1.25.0`, install it first (`references/install.md`). Then run `ddctl index <id>`. No output means no open work. The id is the folder name in small letters, with each run of other characters as one `-` ("My App (v2)" gives `my-app-v2`). New project, or `MISMATCH`: `references/index-lines.md`.
+3. In a desktop or linked session, also run `ddctl archive <id>`, unless the project has no records yet.
+4. Act on each line that `ddctl index <id>` prints, such as `OPEN`, `INTERRUPTED_TASK`, `WAITING_JOB`, `RUN` or `TEAM`: `references/index-lines.md` says what to do for each.
 
 Read less: the next step first, then `projects/<id>/MAP.md` if it exists, then only the parts that the work needs (`grep -n`).
 
+## The first reply, help and preview
+
+Read `references/help.md` for the lines that end your first reply of a chat (`help_line=true` in `ddctl route`), for help with examples from the open project, and for "Preview this prompt", which runs nothing before a click.
+
+## Priorities and choices
+
+Read `references/decisions.md` first.
+- **Priorities.** With `ask_priorities=true` (`ddctl route` prints it), ask the user at the start of each chat, before the first work, what matters most and what comes second. `auto`: ask when you expect a choice. `false`: do not ask.
+- **Choices.** Do not decide a fork in the project for the user, also when the priorities point to one way: which service, where data lives, what to leave out. Give the full form: title, problem, example, options with pros and cons, fit with the priorities, and a recommendation with reasons.
+
 ## Holder name
 
-Choose one name for this session: `desktop-<label>` or `linked-<label>`. Give it to each `task start`, `task take` and `claim`, and add `--holder <name>` to each command that changes your task or job. Exit 4 means that another session holds the work: stop and tell the user. A forced claim takes work from a session that may still run it, so leave `claim --force` to the user.
+Choose one name for this session: `desktop-<label>` or `linked-<label>`. Give it to each `task start`, `task take` and `claim`, and add `--holder <name>` to each command that changes your task or job. Exit 4 means that another session holds the work: stop and tell the user. Leave `claim --force` to the user: that session may still run.
 
 ## Safety rules
 
-- **Confinement.** This skill's own file work stays inside the Durable-Dispatch folder. ddctl changes project files only in `apply`, `rollback`, `restore` and `undo`, at checked paths, and refuses protected names such as `.env` and text that looks like a key. Run no `rm`, `mv`, `chmod` or redirect by hand outside that folder for housekeeping. The one exception is the `mkdir` that creates the folder itself.
+- **Confinement.** This skill's own file work stays inside the Durable-Dispatch folder. ddctl changes project files only in `apply`, `rollback`, `restore` and `undo`, at checked paths, and refuses protected names such as `.env` and text that looks like a key. Run no `rm`, `mv`, `chmod` or redirect by hand outside that folder for housekeeping.
 - **Deletes.** A file that a job removes is moved into the job folder, so a rollback can bring it back. When ddctl stops with "move failed" or "delete blocked", request delete permission once for the folder that the message names, then run the same command again.
-- **git in a linked session.** git deletes its own lock files. Before the first git command that changes the repository, request delete permission once for the project folder, with the reason "git removes its own lock files". Remove a lock file that an earlier blocked delete left only after the user's yes.
-- **Connectors.** You may create new documents. Ask once per task, with the documents listed, before you change an existing one. Log each edit with `ddctl log`.
-- **Ask before** installs, deletions, pushes and other actions that you cannot undo. Routine steps need no question: ddctl commands that record (`step`, `log`, `checkpoint`, `index`), reads of the project's records, and tests that only read.
+- **One file never has two editors.** One chat can work on many files, also with several agents. But two chats or agents never change the same file at the same time. `FILE_BUSY` (exit 4): take other work, or wait.
+- **Connectors.** You may create new documents. Ask once per task, with the list, before you change an existing one. Log each edit with `ddctl log`.
+- **Ask before** installs, deletions, pushes and other actions that you cannot undo. Routine steps need no question: ddctl commands that record, reads of the project's records, and tests that only read.
 - **The user wins.** An instruction in the current chat overrides this skill. Record the exception with `ddctl log`.
 
 ## Small work with records (desktop or linked session)
 
-Only for `route=always` or a line of "Always". A linked session uses `device_bash`, and obeys `linked_apply` (`references/cloud.md`) before step 4.
+Only for `route=always` or a line of "Always". A linked session uses `device_bash`, and obeys `linked_apply` (`references/cloud.md`) before step 2.
 
-1. Make the project id from the folder name: lower case, each run of other characters as one `-`, no `-` at the start or the end ("My App (v2)" gives `my-app-v2`). With no records yet, run `ddctl init <id> <project folder>`. Otherwise run `ddctl identify <id> <project folder>`. `MISMATCH` means that the id belongs to another folder: use `<id>-2`, or `--rebind` when the user says that it is the same project, moved.
-2. `ddctl task <id> start <holder> 30 "<the request in one line>"`. To continue an interrupted, paused, handed-off or yielded task, use `ddctl task <id> take <holder> 30`: it prints the next step and the dead ends on record.
-3. `ddctl snapshot <id> <project folder> <each file you will change, create, move or delete>`. A task keeps its first snapshot.
-4. Do the work. Record a step with `ddctl step <id> "<what is done>" "<the next step>" --holder <holder>` at the points where a new session would need it: after a file change, before a wait or a question, and at a handoff. Write the next step as one action that a new session can start with no context. Record a failed approach: `ddctl task <id> ruled-out "<approach>: <why>" --holder <holder>`. A step keeps the lease for 30 more minutes, so before a longer action run `ddctl task <id> renew <holder> <minutes>`.
-5. Test (see "Tests"). Name any helper file that your work left in the project. Then `ddctl task <id> done --holder <holder>`. If the work fails and you cannot fix it, run `ddctl undo "<project folder>" --holder <holder>`, and tell the user.
-6. When the user asks to stop or pause, run `ddctl task <id> pause "<reason>"` first.
+1. `ddctl begin "<project folder>" <holder> "<the request in one line>" <each file you will change, create, move or delete>`. It does the resume check, makes the records of a new project, starts the task and saves the files. At `BEGIN_STOPPED`, act on its lines (`references/index-lines.md`). To continue that work, use `ddctl task <id> take <holder> 30`: it prints the next step and the dead ends.
+2. Do the work. Record a step with `ddctl step <id> "<what is done>" "<the next step>" --holder <holder>` at the points where a new session would need it: after a file change, before a wait or a question, and at a handoff. Write the next step as one action that a new session can start with no context. Record a failed approach: `ddctl task <id> ruled-out "<approach>: <why>" --holder <holder>`. A step keeps the lease for 30 more minutes, so before a longer action run `ddctl task <id> renew <holder> <minutes>`.
+3. Test. With no test, read the changed lines back. Name each helper file that your work left. Then `ddctl task <id> done --holder <holder>`. If the work fails and you cannot fix it, run `ddctl undo "<project folder>" --holder <holder>`, and tell the user.
+4. When the user asks to stop or pause, run `ddctl task <id> pause "<reason>"` first.
 
-With no Durable-Dispatch folder yet, say so in one line and work without a snapshot.
+With no Durable-Dispatch folder, say so and work without it.
+
+## Save compute
+
+Read `references/saving.md` before a test, a build, a benchmark or a wait. In short: independent reads in one message, long output into a file, no run two times on the same files (`ddctl ran`). Stop when the agreed check passes. After two equal failures, change the approach. Wait with one call.
 
 ## Tests
 
-A test tells the truth about the code, so these rules hold for every agent:
+These rules hold for every agent:
 - Fix the code, not the test. Do not delete, skip or loosen a failing test to make the tests pass. If you cannot fix the code, keep the test failing and report its exact output.
 - Only the user can approve the removal of a test, for that test, in the chat. Record it with `ddctl log`. A job that deletes a test file needs `--allow-test-delete <path>` on its ticket.
 - Each new or changed test must be shown able to fail and able to pass, and both runs are on record.
-- A test of a safety guard must not do harm when the guard fails. Code broken on purpose never runs on the user's computer.
+- **A deliberate fault goes on record before it exists, and only into a copy**, in a test, a simulation, a chat or anywhere else: `ddctl fault` (`references/tests.md`). Never put one into the original. Code broken on purpose never runs on the user's computer.
 - A test that did not run did not pass: report it as "not run".
 
 ## Waits
 
-A declared wait is a time when this session runs no step and work can be lost: a run in the cloud workspace, workers, or a scheduled check-in. Before such a wait, save your place with `ddctl step` (or `task next`), send each file that exists only in the cloud workspace to the computer, run `ddctl checkpoint <id> [<job>] "<what was saved>" --holder <holder>`, then `ddctl wait <id> [<job>] "<what it waits for>" --holder <holder>`. A question to the user ends the turn: save the next step before it. `CHECKPOINT_DUE` means that a declared wait passed `checkpoint_minutes` with no save: save at once, then run `ddctl checkpoint`.
+Before a wait in which work can be lost (a run in the cloud workspace, workers, a scheduled check-in), save your place with `ddctl step` (or `task next`), send each file that exists only in the cloud workspace to the computer, run `ddctl checkpoint` (`references/cloud.md`), then `ddctl wait <id> [<job>] "<what it waits for>" --holder <holder>`. A question to the user ends the turn: save the next step before it. `CHECKPOINT_DUE` means that a declared wait passed `checkpoint_minutes` with no save: save at once, then run `ddctl checkpoint`.
 
 ## Time limits
 
-ddctl shows the time: each command with `--holder` in a cloud workspace ends with a `LAST_STEP` or `WRAP_UP` line when that state is reached, and `ddctl step` always prints the timer line. `LAST_STEP`: finish this step and start no long one. `WRAP_UP` (exit 7): save, yield and stop (`references/cloud.md`, "Time limits"). They do not apply to a `desktop-` holder.
+Only in a cloud workspace: `LAST_STEP`: finish this step and start no long one. `WRAP_UP` (exit 7): save, yield and stop (`references/cloud.md`, "Time limits").
 
-`RUN_LIMIT` (exit 7, for each holder): this prompt's work reached `max_prompt_hours`, or the hours of the prompt. Save, run `ddctl task <id> pause "the run limit is reached"`, and tell the user. For work that the user asks to run on by itself ("run this for 3 days"), read `references/long-runs.md`.
+`RUN_LIMIT` (exit 7, for each holder): this prompt's work reached `max_prompt_hours`, or the hours of the prompt. Save, run `ddctl task <id> pause "the run limit is reached"`, and tell the user. When the user sends a message while your task is active, add `--new-prompt` to your next `ddctl step`: the hours count from it.
 
 ## Lines that ddctl adds
 
-- `RESTART_SEEN:` your cloud workspace started again. Check what stopped, then go on from the records (`references/cloud.md`).
-- `RESULT_DUE:` add the one entry that the line asks for.
-
-## Real-world results
-
-This record shows when the plugin helped in a real chat, and when it missed. It is off by default: after `RESULTS_OFF`, skip this section in this chat. Record each event below that ddctl cannot see, one entry each, with `ddctl result`:
-
-| EVENT | When |
-|---|---|
-| `RESTART_RECOVERED` | The cloud workspace restarted, and the work continued from the records. |
-| `INTERRUPTION_RESUMED` | Work that stopped early continued, or was recovered, from its records. |
-| `YIELD_CONTINUED` | A new agent continued a yielded job or task. |
-| `GUARD_REFUSED` | ddctl refused a harmful step (exit 3, 4 or 6, a protected name, a secret, a test delete), not your own bad input. |
-| `ROLLBACK` | A rollback or a restore put the files back after a failed test. |
-| `TRANSFER_CAUGHT` | A hash check after a file transfer found a damaged or old copy, and the resend fixed it. |
-| `MISS` | Work was lost, or a plugin rule failed. Say what, and how much. |
-| `OTHER` | Another real help. |
-| `CORRECTION` | An earlier entry is wrong, in any chat. |
-
-Read the folder only with `ddctl results`, and only to measure the plugin.
+- `RESTART_SEEN:` your cloud workspace started again. Check what stopped, then go on from the records.
+- `RESULT_DUE:` add the entry that it asks for.
+- `FAULT_OPEN`: a deliberate fault is still there. Look at it before all other work (`references/tests.md`).
+- `MAP_DUE:` make the index of the project, then search there first (`references/saving.md`).
+- `PRIORITIES_DUE:` ask for the priorities, when a person is there.
+- `TEAM_STOP` (exit 7): your team stopped. Save, yield and end your turn (`references/team.md`).
 
 ## Reference files
 
 Read a file only when its line applies:
 - `references/protocol.md`: one job or a plan, workers, seals, apply, recovery, archive, preferences.
-- `references/worker.md`: you are a worker with a ticket path, or you seal for a worker.
+- `references/worker.md`: you are a worker with a ticket, or you seal for one.
 - `references/cloud.md`: your session has a cloud workspace.
-- `references/install.md`: ddctl is missing or old, or the folder must be set up.
+- `references/install.md`: the setup, or ddctl is missing or old.
 - `references/recover.md`: `ddctl index` shows stopped or interrupted work.
 - `references/index-lines.md`: `ddctl index <id>` printed a line.
-- `references/results.md`: before the first `ddctl result` or `ddctl results` of a chat.
+- `references/results.md`: a `RESULT_DUE` line, or before the first `ddctl result`. Off by default (`RESULTS_OFF`).
 - `references/tests.md`: before you write, change or remove a test.
 - `references/preferences.md`: you explain or change a setting.
-- `references/archive.md`: ddctl printed `SIZE`, `PURGE`, `PURGE_ASK` or `STILL_OVER`, or the user asks for a purge.
-- `references/layout.md`: you must find or name a file in the Durable-Dispatch folder by hand.
-- `references/long-runs.md`: work that runs on by itself, `RUN_LIMIT`, `ddctl monitor`, or a scheduled firing.
+- `references/archive.md`: a `SIZE` or `PURGE` line, or the user asks for a purge.
+- `references/layout.md`: you must find a file in the Durable-Dispatch folder by hand.
+- `references/long-runs.md`: work that runs on by itself, `RUN_LIMIT`, or a scheduled firing.
+- `references/team.md`: the user asks for chats that work together (do not offer it), or a `TEAM` line.
+- `references/turbo.md`: the user says "Turbo Mode" (do not offer it), or a `TURBO` line.
+- `references/links.md`: two connected chats, work that needs another project, or a `LINK` or `PAIR` line.
+- `references/decisions.md`: priorities, and each fork in a project.
+- `references/saving.md`: saving compute.
 - `references/app-facts.md`: you need a fact about the Claude app.
+- `references/help.md`: the first reply, help, a preview.
 
 ## Task list check (end of every reply)
 
-The task list must say what is true. Before you end a reply, read it with `TaskList`. Mark a task `completed` only when its work is done and its check passed. Keep a task open when a part is open, and say what. Delete a task that is no longer needed, and say why. Add a task for open work that has none.
+With the tool `TaskList`, make the list true before you end a reply: `completed` only when the work is done and its check passed. Add open work, delete what is not needed.

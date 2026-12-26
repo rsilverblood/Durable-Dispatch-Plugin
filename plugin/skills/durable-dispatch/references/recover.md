@@ -16,7 +16,7 @@ Review a job (`references/protocol.md`, section 5, step 1) before you change any
 - **APPLYING with a valid lease:** if the stopped apply was your own, run `ddctl release <id> <job> --holder <holder>` at once. Otherwise, another session may still be working. Wait. If the user says that no other session is running, run `ddctl release <id> <job>`.
 - **INTERRUPTED job** (no valid seal): `ddctl claim` it, and compare its `files/` with the ticket's Goal. Write what is missing: CHANGES.txt (hashes from the current project files), PROPOSAL.md and changes.patch. Then seal it (`references/worker.md`, step 8): the seal uses the same nonce. A job that you finish this way still goes through section 5.
 - **INTERRUPTED_TASK or HANDOFF_TASK:** `ddctl task <id> take <holder> <minutes>`. It prints the task and its "next" step. Examine the files, and continue from that step. For small work, `ddctl task <id> show` gives the snapshot name for `ddctl restore`.
-- When a recovery or a resume brings back work that stopped early, record `INTERRUPTION_RESUMED`, and after a rollback for a failed test, `ROLLBACK` (`SKILL.md`, "Real-world results").
+- When a recovery or a resume brings back work that stopped early, record `INTERRUPTION_RESUMED`, and after a rollback for a failed test, `ROLLBACK` (`references/results.md`).
 - **YIELDED or WAITING job or task:** a planned stop, not an interruption. When the prerequisites are met, claim the job (`ddctl claim`) or take the task (`ddctl task <id> take <holder> <minutes>`), and start from the next step on the index line.
 - An unattended run reports a job or task that another session claimed, and leaves it: no user is there to confirm that the other session stopped.
 

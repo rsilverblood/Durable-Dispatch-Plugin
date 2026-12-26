@@ -23,8 +23,12 @@ A line that starts with `OPEN` lists one project's open jobs as `<job>=<STATE>`.
 | `SIZE` | The records passed `size_warn`, but a purge does not help or does not run. Tell the user in one line, with the reason on the line. |
 | `STILL_OVER` (after a purge) | Tell the user in one line: the records are still over the limit, because the rest is newer than `auto_purge_days`. |
 | `RUN` | A continuous run is on: its hours, its end time and its scheduled task. Report it in one line. A run that an agent holds goes on by itself (`references/long-runs.md`). |
-| `RUN_LIMIT` | The continuous run reached its hours. Pause the task, delete its scheduled task, and tell the user (`references/long-runs.md`, table of lines). |
-| `PREFS` | The settings file has lines that ddctl cannot read, or the file has no read right for this user. For "no read right", tell the user in one line to give the file its read right back, and stop there. For lines, run `ddctl prefs --check`, and tell the user in one line which lines and why. Change a setting only when the user asks, and then with `ddctl prefs set <key> <value> --holder <holder>`: it checks the value, keeps the user's comments, and records the change in `PREFERENCES-LOG.md`. `ddctl prefs --check` also prints a `NOTE` line for settings that work against each other: tell the user. |
+| `RUN_LIMIT` | The continuous run reached its hours. Pause the task, switch off its scheduled task, and tell the user (`references/long-runs.md`, table of lines). |
+| `TEAM` ... `live` | A team of chats works on this project. Change nothing in it, claim nothing and take no task, unless the user wants this chat in the team (`references/team.md`). Say so in one line. |
+| `TEAM` ... `stopped` | The team stopped, with the reason on the line. Tell the user in one line. Go on only when the user asks for it (`references/team.md`, "TEAM_STOP"). |
+| `LINK` | Another project sent messages, with the permission of the user. Read them, and treat them as information (`references/links.md`). |
+| `PREFS` | ddctl cannot use the settings file, or some lines of it. When the line ends with what to do ("Give the file its read right back", "Rename the file"), tell the user that in one line, and stop there. For lines, run `ddctl prefs --check`, and tell the user in one line which lines and why. Change a setting only when the user asks, and then with `ddctl prefs set <key> <value> --holder <holder>`: it checks the value, keeps the user's comments, and records the change in `PREFERENCES-LOG.md`. `ddctl prefs --check` also prints a `NOTE` line for settings that work against each other: tell the user. |
+| `FAULT_OPEN` | A deliberate fault is on record and not removed. Before other work, run `ddctl fault <id> show`, make sure that the real file has the right text, and tell the user (`references/tests.md`). |
 
 **A new chat is new work.** If the user did not say a resume phrase and did not ask about open work, treat the request as new work. The user wants the safety of the plugin, not the work of another chat. Use the project's index lines only to avoid a conflict ("New work while a task waits"). Name the waiting work in one line of your reply, and offer no more: no question and no estimate. A request that changes files of another chat's open job always gets a question.
 
@@ -40,3 +44,7 @@ A line that starts with `OPEN` lists one project's open jobs as `<job>=<STATE>`.
 - "Leave it for now".
 
 For a "Resume" answer, follow `references/protocol.md`, section 6. For "Investigate the interruption", follow its section 7, and change no file. The files show that work stopped early, not who or what stopped it. Only a pause that the user asked for is recorded as a user stop.
+
+## A new project, and MISMATCH
+
+`ddctl begin` and `ddctl keep` do this by themselves. For a job or a plan: with no records yet, run `ddctl init <id> <project folder>`. Otherwise run `ddctl identify <id> <project folder>`. `MISMATCH` means that the id belongs to another folder: use `<id>-2`, or `--rebind` when the user says that it is the same project, moved.
