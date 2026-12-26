@@ -2,7 +2,7 @@
 
 Durable Dispatch keeps work on your computer safe when a Claude session stops early. A session can stop at a usage limit, a closed app, or a restart. With this plugin, the next session can see what was done, what is left, and how to continue.
 
-Plugin version 2.2.2, with the helper script ddctl 1.25.2. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
+Plugin version 2.2.3, with the helper script ddctl 1.25.2. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -60,6 +60,7 @@ The plugin has no connectors and no hooks. One part is tested less than the rest
 2. Create an empty folder named `Durable-Dispatch` in your home folder: press the Windows key and R together, type `%USERPROFILE%` and press Enter. Make the folder there. The name needs the two capital letters and the dash.
 3. In the Claude desktop app, start a new chat, open the + menu and choose "Add folder". Add `Durable-Dispatch` and the folder of your project. Claude can also ask for a folder: then click Allow. The access is for one chat, so a new chat can need it again. To get fewer of these questions, add `Durable-Dispatch` to **Settings**, **Desktop app**, **Trusted folders**. Use a regular chat, because Claude cannot create files or run code in an incognito chat.
 4. In this first chat, type `/ddsetup`: it checks the computer with you, shows every setting, and changes only what you allow. After it, type `/ddhelp`. For a short setup with one question, say: `Set up Durable Dispatch on my computer. Also add this line to my instructions for Claude: Use the durable-dispatch skill at the start of every session.` Claude installs the helper script into `Durable-Dispatch/bin`, writes a settings file and asks which Claude plan you have. A card shows the line for your instructions: press Apply. With no card, add the line yourself: **Settings**, **Your Claude**, **Instructions**.
+5. To update later: click **Plugins**, **Durable Dispatch**, the button with the three dots, **Check for updates**, and then **Update** if it is not gray. After it, say in a new chat: `Update the script of Durable Dispatch on my computer, and check my settings.` `SETUP.md` shows it with a picture.
 
 If you used the four separate Durable Dispatch skills before this plugin, remove them after you install the plugin. Two copies of the entry skill can give two different answers.
 

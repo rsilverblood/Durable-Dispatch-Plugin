@@ -137,6 +137,7 @@ To prove a test, Claude breaks a copy of the file on purpose. The fault goes int
 - `Never use more than 3 agents at the same time.`
 - `Do not ask me before you change files in a linked chat.` (setting `linked_apply`)
 - `Turn the help line in the first reply off.`
+- `How do I update Durable Dispatch?`
 
 You can also edit the file `Durable-Dispatch/PREFERENCES.md`. Each setting has its help text there. A value that the plugin cannot read counts as the careful default, and Claude tells you.
 

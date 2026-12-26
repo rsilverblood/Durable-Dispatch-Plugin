@@ -13,7 +13,7 @@ When the user says yes to that, use `propose_setting_change` (`references/app-fa
 ## The user asks for help
 
 Teach in the chat. Do not send the user to a file.
-1. Answer the question first when it is one question ("How do I undo?"): the words to say, what then happens, and the limit that matters.
+1. Answer the question first when it is one question ("How do I undo?"): the words to say, what then happens, and the limit that matters. For "How do I update?": in the Claude desktop app click **Plugins**, **Durable Dispatch**, the button with the three dots, **Check for updates**, then **Update** if it is not gray. Then a new chat, and the words "Update the script of Durable Dispatch on my computer, and check my settings".
 2. For "What can you do?", give one short table: what the user wants, an example prompt, and what it costs (low, medium, or high). Write each example for the project that is open in this chat, with its real file names. With no project, use an invented shop website. Take the rows from this list, at most 8 at one time: undo a change, resume work, a long run, a choice with priorities, a team of chats, Turbo Mode, connect two chats, a permission between projects, a deliberate fault for a test, the settings, the preview.
 3. Put the usage warning into the answer when a long run, agents, a team or Turbo is in it: they can raise the usage dramatically, and they do not suit every project.
 4. End with the two shortcuts (`/ddhelp <question>`, and `/ddsetup` for all settings) and one question: which one shall we try? When the user picks one, explain it in at most 10 lines, then offer to do it now: on the real work, or on a small invented file in a new folder `durable-dispatch-demo` inside the connected project folder. Delete nothing after the demo: name the folder.
@@ -21,7 +21,7 @@ Teach in the chat. Do not send the user to a file.
    - Safety: undo, tests that tell the truth, a deliberate fault for a test, checked file transfers (nothing to say for it: it is always on).
    - Going on later: resume, what is open, connect two chats, a permission between projects.
    - Larger work: a long run, agents, a team of chats, Turbo Mode.
-   - Choices: the priorities, the preview of a prompt, the settings.
+   - Choices: the priorities, the preview of a prompt, the settings, an update.
 
    Then the phrases `full protocol`, `no protocol` and `stop the team`, and the limits (below). End with step 4.
 6. For a full tour, use `TUTORIAL.md`, one part for each reply.

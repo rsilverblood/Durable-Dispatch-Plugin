@@ -125,7 +125,7 @@ Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All -
 
 *It worked when* you see Durable Dispatch under **Your plugins** in the desktop app on this computer. The app shows a picture of a plug and not the icon of the plugin. That is normal.
 
-**Is it up to date?** Click Durable Dispatch and compare its version with the newest one on the [page of the versions](https://github.com/rsilverblood/Durable-Dispatch-Plugin/releases). If it is older, or if the plugin is missing, click **Add**, then **Manage marketplaces**, and sync **Durable-Dispatch-Plugin** there. Then start a new chat, because a chat keeps the version with which it started.
+**Is it up to date?** Do the first part of "How to update the plugin later" (near the end of this page).
 
 ## Step 5: make the folder for the records
 
@@ -219,6 +219,34 @@ Set up Durable Dispatch and go through every setting with me. Also add this line
 - Start a regular chat, and not an incognito chat.
 - Add the two folders again with **+** and **Add folder**, or click **Allow** when Claude asks.
 - Keep the computer on and the Claude app open while Claude works with your files.
+
+## How to update the plugin later
+
+**Why:** a new version repairs faults and adds functions. It has two parts: the plugin in the Claude app, and its script in your folder `Durable-Dispatch`. With **Sync automatically** (step 4), the first part can come by itself.
+
+**The plugin**
+
+1. In the Claude desktop app, click **Plugins**, then **Durable Dispatch**. Its page opens.
+2. Click the button with the three dots, then **Check for updates**.
+
+   ![The page of the plugin, with the button with three dots and the entry Check for updates](assets/setup/5-check-for-updates.png)
+
+3. If the button **Update** is bright, click it. If it stays gray, you have the newest version.
+4. Look at **Version** at the bottom of that page. The newest version is at the top of the [page of the versions](https://github.com/rsilverblood/Durable-Dispatch-Plugin/releases).
+
+Do not click **Remove**: it takes the plugin out.
+
+**The script on your computer**
+
+1. Start a new regular chat, because a chat keeps the version with which it started.
+2. Add the folder `Durable-Dispatch` with **+** and **Add folder**.
+3. Copy this sentence, put it into the message box, and press Enter:
+
+   ```
+   Update the script of Durable Dispatch on my computer, and check my settings.
+   ```
+
+*It worked when* Claude names the new version of the script. Your settings keep their values.
 
 ## All settings of the Claude app: which ones matter
 

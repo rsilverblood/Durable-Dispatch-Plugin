@@ -2,6 +2,13 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.2.3 (2026-12-26, ddctl 1.25.2): how to update
+
+- **The update of the plugin, click by click.** `SETUP.md` has a new part with a picture: the page of the plugin, the button with the three dots, **Check for updates**, and **Update**. The README, the guide, the tutorial, the help and the setup text of the skill say the same.
+- **The script on the computer has its own step.** After an update of the plugin, the script in the folder `Durable-Dispatch` can still be the old one. One sentence in a new chat updates it.
+- **Corrected:** step 4 of `SETUP.md` named **Manage marketplaces** for an update. The author did not see that way on a screen. It is out.
+- Only texts and one picture changed. The script is the same as in 2.2.2.
+
 ## 2.2.2 (2026-12-26, ddctl 1.25.2): a chat reads only what its kind of work needs, and worker chats ask at their start
 
 - **Worker chats ask for permissions only at their start.** Before its first job, a worker chat reads all open tickets, finds out which websites, sign-ins, folders, connectors and apps it will need, and asks for all of them. The main chat lists them in the plan (`team need "permission for ..."`), and the prompt for a worker chat says it too.
