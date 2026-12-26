@@ -8,7 +8,7 @@ Claude can change many files in one step, and sometimes you see only the next da
 
 A larger task can also stop at any time: a usage limit is reached, the app closes, or you go on in a new chat. Durable Dispatch writes down each step on your computer, so the next chat knows what is done, what failed and what comes next.
 
-Version 2.3.0. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
+Version 2.3.1. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -51,7 +51,7 @@ Both are good, and this plugin replaces neither of them. It fills the gap betwee
 | **How long** | About 30 days, and the last 100 prompts of a session | No time limit. By default, Claude asks you before it deletes old copies | No time limit |
 | **Your own later edits** | Can be lost | Claude asks you first when a file changed again more than an hour later. An undo also saves the files as they are, so nothing is lost | git shows a conflict |
 | **What it misses** | Files that only a shell command changed, and most edits of helper agents | Files that Claude did not save first, and protected names such as `.env`. Claude must tell you before the change when something has no undo | All that is not in a commit |
-| **Cost** | Nothing | A short text in each chat, and one short call for a small edit | Nothing, but you must learn it |
+| **Cost** | Nothing | A short text in each chat, and one short call for a small edit. By default, Claude also asks you one question before it changes files | Nothing, but you must learn it |
 
 The facts about `/rewind` come from the [page of Anthropic about checkpoints](https://code.claude.com/docs/en/checkpointing) (December 2026).
 

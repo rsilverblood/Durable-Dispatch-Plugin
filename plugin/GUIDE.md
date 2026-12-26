@@ -2,7 +2,7 @@
 
 Durable Dispatch keeps work on your computer safe when a Claude session stops early. A session can stop at a usage limit, a closed app, or a restart. With this plugin, the next session can see what was done, what is left, and how to continue.
 
-Plugin version 2.3.0, with the helper script ddctl 1.26.0. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
+Plugin version 2.3.1, with the helper script ddctl 1.26.1. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -136,7 +136,7 @@ The file `Durable-Dispatch/PREFERENCES.md` on your computer holds one line for e
 | `mode` | eco | eco (no parallel workers), normal (up to 4), fast (up to 8), or auto: auto picks one of the three for each task. A parallel worker is one more Claude session that does a part of a task at the same time. Each worker uses your usage | signaled |
 | `max_prompt_hours` | 4 | The longest time that the work of one prompt runs, in whole hours from 1 to 168. A continuous run stops at this limit | signaled |
 | `worker_token_limit` | 500000 | Tokens, or none. A small worker job uses about 100,000. The most tokens that the workers of one chat session use in all. Claude adds the count of each finished worker with `ddctl tokens` | enforced |
-| `linked_apply` | ask | ask, auto or never: can a chat with a cloud workspace change project files on your computer. A chat from the message box of the Claude app is such a chat when your folders are connected. ask: Claude asks one time for each task. With ask and never, such a chat starts the plugin also for small work | enforced |
+| `linked_apply` | ask | ask, auto or never: can a chat with a cloud workspace change project files on your computer. A chat from the message box of the Claude app is such a chat when your folders are connected. ask: Claude names the files and asks one time for each task, also for small work. never: such a chat only makes proposals, and they use the full records | enforced |
 | `plan` | unknown | Your Claude plan: pro, max5, max20, ultra, team-standard, team-premium, enterprise-standard, enterprise-premium or unknown. It decides if Claude can use Fable, the most costly model. With unknown, Claude works as on pro, so write your plan here if it includes Fable. | signaled |
 
 **The other 30 settings.** The defaults fit most people. When you change the file by hand, save it as UTF-8. Capital letters do not matter. ddctl names each line that it cannot read.
@@ -152,7 +152,7 @@ The file `Durable-Dispatch/PREFERENCES.md` on your computer holds one line for e
 | `ask_priorities` | true | true, false or auto. true: Claude asks at the start of each chat what matters most to you. auto: only when it expects a choice. false: never | signaled |
 | `help_line` | true | true or false. true: the first reply of each chat ends with two short lines: how to ask for help, and how to switch the plugin on for every chat (only when your instructions do not have that line yet) | signaled |
 | `exceed_worker_token_limit` | ask | ask or stop: at `worker_token_limit`, ask makes Claude ask you before it starts another worker, and stop makes the script refuse a new job | enforced |
-| `route` | conditions | conditions or always. conditions: the plugin starts only for large work, a resume or a handoff, "full protocol", a file transfer from a cloud workspace, and when `linked_apply` is not auto. always: also for small work | signaled |
+| `route` | conditions | conditions or always. conditions: the plugin starts only for large work, a resume or a handoff, "full protocol", a file transfer from a cloud workspace, and when `linked_apply` is never. always: also for small work | signaled |
 | `route_min_tool_calls` | 10 | With `route: conditions`, work above this number of tool calls is large work. 10 tool calls are about 20,000 tokens of work, by an estimate from 12 trials | signaled |
 | `route_min_files` | 5 | With `route: conditions`, work that changes more files than this number is large work | signaled |
 | `enable_user_prompt_to_override_max_prompt_hours` | on | on or off. on: the hours that a prompt states win, also above `max_prompt_hours`. off: no prompt goes above it. A value that the script cannot read counts as off | enforced |

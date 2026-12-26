@@ -12,7 +12,7 @@
 #   - numbers read from files are checked before use, so file text never runs as code.
 # The functions stand in the order in which commands need them (order.py). bash reads the file from the top, so the most frequent commands run and end
 # before bash reads the rest: see "early exit". selfcheck.sh proves that no command ends before a function that it can reach.
-DDCTL_VERSION=1.26.0
+DDCTL_VERSION=1.26.1
 set -u
 export LC_ALL=C
 unset CDPATH
@@ -991,7 +991,7 @@ case " $* " in *" --boot "*) BA=(); BF=""; while [ $# -gt 0 ]; do case "$1" in
 # early exit 1: bash reads no further for these commands
 case "$CMD" in log|timer|step|task|claim|progress|wait|checkpoint|ticket|route) run_cmd "$@"; exit;; esac
 case "$CMD" in help|-h|--help) cat <<'HELP'
-ddctl 1.26.0: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
+ddctl 1.26.1: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
 Exit codes: 0 done, 1 rejected, 2 refused or bad input, 3 wrong project folder, 4 held by
 another session, 5 conflict, 6 drift, 7 a time limit is reached (timer). While a lease is valid, only its holder can change the
 task or job: add --holder H (the name from "task start" or "claim") to the commands marked +H.
@@ -1423,7 +1423,7 @@ What it does: says when the plugin starts for a task that changes files.
 Options:
   conditions: only for large work (above route_min_tool_calls or route_min_files), for a resume or a
     handoff, for the words "full protocol", for a file transfer from a cloud workspace to this computer,
-    and when linked_apply is not auto. Small work gets a restore point (Undo works), and no other records.
+    and when linked_apply is never. Small work gets a restore point (Undo works), and no other records.
   always: for each task that changes a file, also for small work.
 Default: conditions. Example: route: always
 @route_min_tool_calls 10 int:1:1000 signaled

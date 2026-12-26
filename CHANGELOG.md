@@ -2,6 +2,14 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.3.1 (2026-12-27, ddctl 1.26.1): the short way for a small edit, also with the default settings
+
+- **Corrected:** with the default setting `linked_apply: ask`, a normal chat took the long way for each small edit. It read about 22 KB of texts and made a task in the records, although the README promised one short call. Now Claude asks one question ("Change these files now?"), and takes the short way after your yes: about 5 KB of text, one call, and the same undo.
+- The question comes in the same dialog as the priorities, so that you click one time.
+- When you want only a proposal, when nobody can answer, or with `linked_apply: never`, the full records stay as they were.
+- In the script, only the help text of the setting `route` changed.
+- Autosave: its README gives the measured time for an edit, and says what an undo does with your own lines. The hook did not change. Two AI helpers tested it in the real Claude Code on Linux: one normal piece of work with three undos, and 13 special cases. They found no fault.
+
 ## 2.3.0 (2026-12-26, ddctl 1.26.0): look before an undo, save a whole folder, autosave as an extra
 
 - **`What would an undo change?`** (`ddctl undo --show`): lists each file that changes, comes back or goes away, with the number of lines, and each file that changed again later. It changes nothing.

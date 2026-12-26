@@ -8,7 +8,7 @@ Read this file when a task is one job or a plan (`references/work.md`, "Size the
 
 **Venue.** The work goes where the files are.
 - A desktop session, or a linked session that may change files (`references/work.md`, "Roles"), does the job itself, from the ticket to the finish. A linked session builds the job files on the computer through `device_bash`: work there needs no file transfers and no double handling, so it uses less usage.
-- A session that only proposes does the proposal work and seals it: an unlinked session, a linked session with `linked_apply: never`, a linked session whose user answered "Leave it as a proposal", and an unattended run with `ask`. A later desktop or linked session applies the job.
+- A session that only proposes does the proposal work and seals it: an unlinked session, a linked session with `linked_apply: never`, a linked session whose user answered "Only a proposal", and an unattended run with `ask`. A later desktop or linked session applies the job.
 - Research, planning and writing that need few files of the computer can run in a cloud workspace.
 
 The folder holds `.ddctl-root`, `PREFERENCES.md`, `bin/ddctl`, `real-world-results/`, `checkpoints/` and `projects/<id>/`, with each job in `projects/<id>/jobs/<job>/` (`references/layout.md`).

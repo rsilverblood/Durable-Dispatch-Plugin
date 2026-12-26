@@ -13,7 +13,7 @@ In the resume check (`references/records.md`, "Resume check", step 1), when no c
 ## Linked sessions
 
 After the resume check (`references/records.md`, "Resume check"), read `linked_apply` with `ddctl prefs`:
-- `ask`: before the first change to a user file in a task, list the files that will change, and ask one question with AskUserQuestion: "Change these files in <project> now?" The options are "Change them now", "Show me the changes first" and "Leave it as a proposal". A resume phrase or a direct request does not replace this question. One question covers all jobs of the task. In an unattended run, do not ask: only propose.
+- `ask`: before the first change to a user file in a task, list the files that will change, and ask one question with AskUserQuestion: "Change these files in <project> now?" The options are "Change them now", "Show me the changes first" and "Only a proposal". For the second answer, show the lines that would change, and ask again with the other two answers. A proposal is one job with a seal (`references/protocol.md`). A resume phrase or a direct request does not replace this question. One question covers all jobs of the task. For a small edit, it is a part of the dialog in step 2 of `SKILL.md`. In an unattended run, do not ask: only propose.
 - `auto`: the user's request or resume phrase is the yes.
 - `never`: only propose. ddctl refuses the apply.
 

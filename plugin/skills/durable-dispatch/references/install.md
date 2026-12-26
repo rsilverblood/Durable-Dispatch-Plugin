@@ -50,8 +50,8 @@ At `NEW_SETUP`, with a person there. A setup alone is no work: do not ask for pr
 
 ## The script
 
-- Version: `ddctl 1.26.0`
-- SHA-256 of the file: `d7e8bf3df7ce7f42b3a3dc116cce83fe50ed135066ec298d4ec954e5934aa20c`
+- Version: `ddctl 1.26.1`
+- SHA-256 of the file: `b6bb8beb9cb52a7dda28f3a06bb8febaca3dd0cc65c4e01fd2c43b8f92d325d0`
 - Size: 3178 lines, about 350 KB. Bash on Linux, also the Linux shell that the Claude desktop app gives to Claude on Windows. macOS is not supported.
 
 The script is the file `scripts/ddctl` in this skill's folder. The "Base directory" line that shows when this skill loads gives the folder (after `/ddsetup`, it is `../durable-dispatch` from that line). Copy the file, and check its hash. In a cloud session, the copy goes to the folder that the file transfer needs:

@@ -11,7 +11,7 @@ Goal: finish each task with no lost work and the least usage. When the two confl
 | Size | The task | What to do |
 |---|---|---|
 | Small work | Files change in one sitting, with no worker, at or below both cutoffs. | With `route=conditions`: "A small edit" of `SKILL.md`, unless a line of "Always" applies. Otherwise small work with records (`references/records.md`). |
-| One job | One purpose that needs a seal: work above a cutoff, a file change in an unlinked session, or work that another session may finish. A change that must go in as one piece is one job. | A ticket, a seal, an apply with a backup (`references/protocol.md`). |
+| One job | One purpose that needs a seal: work above a cutoff, a proposal, a file change in an unlinked session, or work that another session may finish. A change that must go in as one piece is one job. | A ticket, a seal, an apply with a backup (`references/protocol.md`). |
 | A plan | More than one purpose, parts that change apart, parts for parallel workers, or work for more than one sitting. | One job for each part (`references/plan.md`). |
 
 **Cutoffs.** Small work is at most `min_tool_calls` tool calls (default 10) and `min_files` changed files (default 5). `ddctl route` prints them. With no script: `route=conditions`, `linked_apply=ask`.
@@ -19,7 +19,7 @@ Goal: finish each task with no lost work and the least usage. When the two confl
 **Always** use the records when:
 - the user says "resume", "resume the handoff", "resume the prompt" or "full protocol", or asks what work is open
 - a file goes from a cloud workspace to the computer by a file transfer
-- the session is linked and `linked_apply` is not `auto`
+- the session is linked and makes only a proposal: with `linked_apply: never`, or with `ask` when the user wants that or no person can answer. A proposal is one job
 - the session is unlinked and a file must change
 
 **More chats and agents only with a gain.** Long runs, agents, teams and Turbo raise the usage dramatically. Use one chat unless parts can run at the same time and that is much faster. Give a free chat or helper the next work before you start a new one, and close it when there is none.
