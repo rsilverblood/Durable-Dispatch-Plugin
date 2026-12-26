@@ -1,8 +1,8 @@
 {
   "name": "durable-dispatch",
   "displayName": "Durable Dispatch",
-  "version": "2.2.6",
-  "description": "Experimental. Continues long work after a stop: writes down each step, so that a new chat or an hourly check can go on. Backs up each larger change, so that Claude can undo it, and checks each file transfer by its hash.",
+  "version": "2.2.7",
+  "description": "Experimental. Undo for the files that Claude changes, also in a new chat and with no git. Long work continues after a stop: each step is written down, so that a new chat or an hourly check can go on. Each file transfer is checked by its hash.",
   "author": {
     "name": "rsilverblood"
   },
@@ -14,10 +14,12 @@
   "privacyPolicyUrl": "https://github.com/rsilverblood/Durable-Dispatch-Plugin/blob/main/PRIVACY.md",
   "license": "GPL-3.0-only",
   "keywords": [
+    "undo",
+    "restore",
+    "backup",
     "resume",
     "handoff",
     "long-running",
-    "undo",
-    "backup"
+    "windows"
   ]
 }

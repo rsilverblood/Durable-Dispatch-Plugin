@@ -2,7 +2,7 @@
 
 Durable Dispatch keeps work on your computer safe when a Claude session stops early. A session can stop at a usage limit, a closed app, or a restart. With this plugin, the next session can see what was done, what is left, and how to continue.
 
-Plugin version 2.2.6, with the helper script ddctl 1.25.2. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
+Plugin version 2.2.7, with the helper script ddctl 1.25.2. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -37,6 +37,35 @@ Plugin version 2.2.6, with the helper script ddctl 1.25.2. The author tested it 
 - **Saves work that is only in the cloud.** Some work has no project folder on your computer, for example a long report that Claude builds and sends in the chat. For such work, Claude saves a checkpoint into `Durable-Dispatch/checkpoints` before each long wait.
 - **Stays in its folder.** The plugin writes its own records only inside the folder `Durable-Dispatch` in your home folder. It changes project files only when it applies a job or does short work, at checked paths.
 
+## Undo, `/rewind` and git
+
+The plugin has its own undo, because the two known ways leave a gap. `/rewind` is a function of Claude Code, and it belongs to one session: a new chat cannot use it before you resume the old session. It does not track a file that only a shell command changed, and it does not bring back most edits of helper agents. git has none of these limits, but somebody must set it up, learn it and make commits. Many folders with documents, tables or a website have no git. The plugin fills that gap. It replaces neither of the two.
+
+**What the plugin saves, and when**
+
+| What | When | Where in `Durable-Dispatch/projects/<project>` | How long |
+|---|---|---|---|
+| The files of a small edit | Before the edit, with one short call | `snapshots` | Until a purge |
+| The old files of a job | Before the new files go into your project | In the folder of the job | Until a purge. After 14 days (`archive_after_days`), the job moves into the archive. The undo finds it there too |
+| Your files as they are before an undo | Before each undo | `snapshots` | Until a purge |
+
+A purge deletes only archived jobs and restore points older than 90 days (`auto_purge_days`). By default, Claude asks you first, and only when the records of one project are larger than 1 GB (`size_warn`).
+
+**Which one fits**
+
+| Your case | Take |
+|---|---|
+| Claude Code, and you see the mistake in the same session | `/rewind`: faster, free, and it takes back the conversation too |
+| A normal chat of the Claude app with a folder | This plugin |
+| You see the mistake in a later chat | This plugin, or git when there is a commit |
+| Claude used shell commands to change, move or delete files | This plugin, or git when there is a commit |
+| Finished versions, work with other people, two versions side by side | git |
+| Your disk breaks, or somebody deletes the folder | None of the three. You need your own backup |
+
+**What it cannot do.** It has no branches, no merge and no history of each line. It brings back only files that Claude saved before the change: when Claude forgets that call, there is nothing to bring back. In 12 trials with an earlier version, Claude obeyed 120 of 123 rules. A file with a protected name, such as `.env`, gets no copy. For a small edit, the plugin sees a later change of a file by its time: in the first hour, it does not ask before an undo. It saves the files as they are first, so you can take the undo back.
+
+The facts about `/rewind` are from the page of Anthropic about [checkpoints](https://code.claude.com/docs/en/checkpointing), read in December 2026. The Claude app changes often, so look there for the newest state.
+
 ## What is in the plugin
 
 | Part | Loaded when | Size |
@@ -59,7 +88,7 @@ The plugin has no connectors and no hooks. One part is tested less than the rest
 1. Prepare Windows and install the plugin. `SETUP.md` has the steps with each click, and why each one is necessary: the updates, the Windows feature Virtual Machine Platform, the extras WSL and Git for Windows, the plugin, the folder, the trusted folders, and a restart. It also lists which settings of the Claude app matter.
 2. Create an empty folder named `Durable-Dispatch` in your home folder: press the Windows key and R together, type `%USERPROFILE%` and press Enter. Make the folder there. The name needs the two capital letters and the dash.
 3. In the Claude desktop app, start a new chat, open the + menu and choose "Add folder". Add `Durable-Dispatch` and the folder of your project. Claude can also ask for a folder: then click Allow. The access is for one chat, so a new chat can need it again. To get fewer of these questions, add `Durable-Dispatch` to **Settings**, **Desktop app**, **Trusted folders**. Use a regular chat, because Claude cannot create files or run code in an incognito chat.
-4. In this first chat, type `/ddsetup`: it checks the computer with you, shows every setting, and changes only what you allow. After it, type `/ddhelp`. For a short setup with one question, say: `Set up Durable Dispatch on my computer. Also add this line to my instructions for Claude: Use the durable-dispatch skill at the start of every session.` Claude installs the helper script into `Durable-Dispatch/bin`, writes a settings file and asks which Claude plan you have. A card shows the line for your instructions: press Apply. With no card, add the line yourself: **Settings**, **Your Claude**, **Instructions**.
+4. In this first chat, type `/ddsetup`: it checks the computer with you, shows every setting, and changes only what you allow. After it, type `/ddhelp`. For a short setup with one question, type `/ddsetup short`: it tests the computer, and names only the steps that are missing. When the app does not know that command, say: `Set up Durable Dispatch on my computer. Also add this line to my instructions for Claude: Use the durable-dispatch skill at the start of every session.` Claude installs the helper script into `Durable-Dispatch/bin`, writes a settings file and asks which Claude plan you have. A card shows the line for your instructions: press Apply. With no card, add the line yourself: **Settings**, **Your Claude**, **Instructions**.
 5. To update later: click **Plugins**, **Durable Dispatch**, the button with the three dots, **Check for updates**, and then **Update** if it is not gray. After it, say in a new chat: `Update the script of Durable Dispatch on my computer, and check my settings.` `SETUP.md` shows it with a picture.
 
 If you used the four separate Durable Dispatch skills before this plugin, remove them after you install the plugin. Two copies of the entry skill can give two different answers.

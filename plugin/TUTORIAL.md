@@ -23,6 +23,7 @@ You now know the most important part: a small change is saved first, and one sen
 - `Undo the change before that too.`
 - `What can I undo in my-shop?`
 - `Take the undo back.`
+- `/ddhelp do I need this when I have /rewind or git?`
 
 It works days later, and in a new chat. When a file changed again after Claude's edit, maybe by you, Claude asks before it puts the old text back. Your own edits, and files such as `.env`, have no copy.
 

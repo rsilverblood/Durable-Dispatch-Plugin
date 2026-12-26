@@ -1,6 +1,6 @@
 {
   "name": "durable-dispatch",
-  "description": "Durable Dispatch: long work with Claude that continues after a stop",
+  "description": "Durable Dispatch: undo for the files that Claude changes, and long work that continues after a stop",
   "owner": {
     "name": "rsilverblood"
   },
@@ -8,7 +8,7 @@
     {
       "name": "durable-dispatch",
       "source": "./plugin",
-      "description": "Experimental. Continues long work after a stop: writes down each step, so that a new chat or an hourly check can go on. Backs up each larger change, so that Claude can undo it, and checks each file transfer by its hash."
+      "description": "Experimental. Undo for the files that Claude changes, also in a new chat and with no git. Long work continues after a stop: each step is written down, so that a new chat or an hourly check can go on. Each file transfer is checked by its hash."
     }
   ]
 }

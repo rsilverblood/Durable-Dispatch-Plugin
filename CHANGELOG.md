@@ -2,6 +2,15 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.2.7 (2026-12-26, ddctl 1.25.2): undo first, `/rewind` and git compared, a short setup
+
+- **Undo, `/rewind` and git:** the README, the guide and `/ddhelp` compare the three, and say when you do not need this plugin.
+- **`/ddsetup short`:** a setup with one question. It tests the computer first, and names only the steps that are missing.
+- The README starts with the two main functions, undo and work that continues. The functions for large projects are in a group of their own.
+- **New: `SECURITY.md`.** It says what the script can write, delete and refuse, what it cannot stop, and how to report a weakness.
+- The description names the undo first.
+- Only texts changed. The script is the same as in 2.2.2.
+
 ## 2.2.6 (2026-12-26, ddctl 1.25.2): the pictures are drawings
 
 - The nine pictures of the setup are drawings (SVG) now, not screenshots. They stay sharp at each size, a screen reader can read their text, and they hold no part of a real screen.

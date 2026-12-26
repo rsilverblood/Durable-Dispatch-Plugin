@@ -18,7 +18,7 @@ Teach in the chat. Do not send the user to a file.
 3. Put the usage warning into the answer when a long run, agents, a team or Turbo is in it: they can raise the usage dramatically, and they do not suit every project.
 4. End with the two shortcuts (`/ddhelp <question>`, and `/ddsetup` for all settings) and one question: which one shall we try? When the user picks one, explain it in at most 10 lines, then offer to do it now: on the real work, or on a small invented file in a new folder `durable-dispatch-demo` inside the connected project folder. Delete nothing after the demo: name the folder.
 5. **For everything at one time** (`/ddhelp`, "the full rundown", "help and example prompts"), leave out the limit of 8 rows. Say in two lines what the plugin is for. Then write one table for each group, with an example prompt (with the real file names of step 2), the cost and the limit in each row. `TUTORIAL.md` (in the folder of the plugin) has the prompts, and the title of each part has its cost (low, medium, high).
-   - Safety: undo, tests that tell the truth, a deliberate fault for a test, checked file transfers (nothing to say for it: it is always on).
+   - Safety: undo (then the table of "The undo, `/rewind` and git" below), tests that tell the truth, a deliberate fault for a test, checked file transfers (nothing to say for it: it is always on).
    - Going on later: resume, what is open, connect two chats, a permission between projects.
    - Larger work: a long run, agents, a team of chats, Turbo Mode.
    - Choices: the priorities, the preview of a prompt, the settings, an update.
@@ -26,7 +26,23 @@ Teach in the chat. Do not send the user to a file.
    Then the phrases `full protocol`, `no protocol` and `stop the team`, and the limits (below). End with step 4.
 6. For a full tour, use `TUTORIAL.md`, one part for each reply.
 
-Say only what the plugin does. When you are not sure, look into the reference file. Say the limits in the same answer: the plugin is experimental and no backup, Claude can miss a rule, a chat that is idle does not wake up, and the computer must be on.
+Say only what the plugin does. When you are not sure, look into the reference file. For the rundown, say the limits in the same answer. For one question, say only the limit that matters for it. The limits: the plugin is experimental and no backup, Claude can miss a rule, a chat that is idle does not wake up, and the computer must be on.
+
+## The undo, `/rewind` and git
+
+For "Why not `/rewind`?", "Do I need this when I have git?" and the full rundown. Say it fairly: the user can be better served without this plugin. One table with these facts, then at most three lines: what fits in Claude Code, what fits in normal chats, and what fits with git. When you know how this user works, write only the line that fits:
+
+| | `/rewind` of Claude Code | The undo of this plugin | git |
+|---|---|---|---|
+| Works in | Claude Code: terminal, VS Code, Code tab. No page of Anthropic that we found names it for normal chats (December 2026) | Normal chats of the Claude app with a folder, on Windows. Claude Code can load it too, but that is tested less | A folder with git |
+| From a new chat | No, only after a resume of the old session | Yes | Yes |
+| Brings back | Files that Claude changed with its edit tools, and the conversation | Files that Claude saved before the change, also after a shell command or a delete | All that is in a commit |
+| Misses | Files that only a shell command changed, most edits of helper agents | Files that were not saved first, and files with passwords or keys, such as `.env` | All that is not in a commit |
+| Kept | About 30 days, the last 100 prompts of a session | No limit. Old copies are deleted only after the yes of the user | No limit |
+
+- `/rewind` is the better choice in the same session of Claude Code: faster, free, and it takes back the conversation too.
+- With git, use both: commits for finished versions, this plugin for the steps between them. It has no branches, no merge and no history of lines, and it is no backup.
+- When the user asks for an undo in Claude Code and the change has no restore point of this plugin, name `/rewind`.
 
 ## A preview of a prompt
 

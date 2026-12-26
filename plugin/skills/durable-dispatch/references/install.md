@@ -1,5 +1,23 @@
 Read by a session that installs or updates ddctl, or that sets up the Durable-Dispatch folder.
 
+# The short setup
+
+For `/ddsetup short` and "Set up Durable Dispatch on my computer". The idea: try first, and repair only what is missing. So do not ask what the user did already, and do not explain the full way.
+
+1. Say one line first: "Durable Dispatch is experimental, with no warranty. Please keep your own backup of important files."
+2. **The folder and the computer.** Find the folder (step 1 of "Install or update ddctl"). Then run `echo ready` with `device_bash`.
+   - It answers: the computer is ready. Say that, and do not speak about updates, Windows features or a restart.
+   - It fails two times: say that the small Linux machine of the app does not start on this computer, so the setup cannot go on yet. Read `SETUP.md` (the folder of the plugin). Give the clicks of its step 2, then a restart as in its step 7. Leave out the numbers of the steps, because the user does not see that page. Say: "After the restart, write Go on in this chat." Then stop, and write nothing about the settings or the help.
+   - "Go on": run `echo ready` again. When it answers, go on here with step 3. When it fails again, give the part "WSL" of step 3 of `SETUP.md`, one more restart, and "Go on" again.
+3. **The script.** Look for it: `bash <Durable-Dispatch>/bin/ddctl version`. With the version under "The script" below, install nothing: run `ddctl prefs --check`, say that all is ready, and go to step 5. With an older version or none, do the steps 2 to 6 of "Install or update ddctl". With `device_bash`, you are the cloud session of its step 5.
+4. **The plan and the line.** Do the steps 1 and 2 of "After the first setup". The command `/ddsetup short` counts as the request to add the line.
+5. **The end,** in place of step 3 of "After the first setup". Write these lines and no help line:
+   - The setup is done. (Only when a card waits: press **Apply** on it, so that each new chat uses the plugin.)
+   - `Undo the last change` puts files back, and `What was in progress?` shows open work.
+   - A new chat needs your folders again: **+**, **Add folder**.
+   - Next: type `/ddhelp`. For every setting, type `/ddsetup`.
+   When the message also asked for work, do that work before these lines.
+
 # Install or update ddctl
 
 1. **Find or make the folder.** It is `~/Durable-Dispatch`, directly in the home folder. Do not put it in Documents or Desktop, because OneDrive or iCloud can move files of those folders off the computer. Use the first line that fits:
