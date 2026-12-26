@@ -4,7 +4,7 @@
 
 A larger task with Claude can stop at any time. A usage limit ends, the app closes, the cloud workspace restarts, or you go on in a new chat. Without a record, the next chat starts from zero, or it goes on from half-changed files. Durable Dispatch writes down each step on your computer, so that the next chat knows what is done and what comes next. For long work, an hourly check continues it by itself. And when a change breaks something, you can get the old files back.
 
-Version 2.2.0. The author tested it on one Windows computer, and no other person has used it yet. Read "Limits" before you install it.
+Version 2.2.1. The author tested it on one Windows computer, and no other person has used it yet. Read "Limits" before you install it.
 
 > **Before you use it: some features use a lot more of your plan.** Long runs, parallel agents, teams of chats and Turbo Mode can raise your usage dramatically. Use them selectively, for work that needs them. This plugin does not suit every project or every chat: for a quick question or a small one-time change, you may not need it.
 
@@ -12,7 +12,7 @@ Version 2.2.0. The author tested it on one Windows computer, and no other person
 
 - **Work that continues.** Each larger task has a written next step, and a list of approaches that failed. A new chat can start from it.
 - **Long runs.** You can say "run this for 3 days". An hourly scheduled task finds work that stopped and continues it, until the work is done or the time is over.
-- **Several chats, one master (new).** For a large project, one chat can lead a team of other chats. You halt all of them from the main chat: when it stops, the others stop too, mostly in 10 to 13 minutes. Claude maps what waits for what, and opens only as many chats as make the work faster. A team uses more tokens than one chat, so it starts only when you ask, and a dialog asks you before it goes above your limits.
+- **Several chats, one master (new).** For a large project, one chat can lead a team of other chats. You halt all of them from the main chat: when it stops, the others stop too, mostly in 10 to 13 minutes. Claude maps what waits for what, and opens only as many chats as make the work faster. A chat that is done gets the next work, and gives itself a title that fits. Only the main chat starts other chats, so their number cannot grow by itself. A team uses more tokens than one chat, so it starts only when you ask, and a dialog asks you before it goes above your limits.
 - **Recommendations that fit you (new).** Claude asks at the start of a chat what matters most to you. When your project has a fork, you get the problem, an example, the options with pros and cons, how each one fits your priorities, and a recommendation with its reasons.
 - **Turbo Mode (new).** Say "Turbo Mode", and Claude shows how far it can go above your limits: 2x, 4x or full. You pick, and it ends with the work. It starts only when more agents make the work faster.
 - **Selective memory (new).** You can connect two chats. Then each one knows what the other one does, and both share the facts that you choose. The global memory of Claude can stay off, and nothing is shared without your word.
@@ -106,6 +106,7 @@ The same text as a policy is in the [privacy policy](https://github.com/rsilverb
 ## Limits
 
 - **Claude follows the skill most of the time, not each time.** In 12 trials with new sessions (2.0.0-test.1), Claude obeyed 120 of 123 rules. The script enforces the most important rules by itself.
+- **What a chat has read stays in it.** The plugin loads each of its texts only when a step needs it. But no plugin can take a text out of a chat again. For new work that has nothing to do with the chat, start a new one.
 - **Undo has limits.** It covers changes that Claude made while the plugin was in use. Files with protected names, such as `.env`, get no copy. When a file changed again later, Claude asks you before it puts the old text back.
 - **Long runs need your computer to be on.** While it is off or asleep, nothing continues, and the hours count on. The author has used long runs several times.
 - **Teams of chats are new.** Three tests with 5 real chats passed, all with invented projects. In one of them, a click on STOP in the main chat ended the 4 workers within 7 minutes. No large real project was tested yet.
@@ -117,6 +118,7 @@ The same text as a policy is in the [privacy policy](https://github.com/rsilverb
 | Problem | What to do |
 |---|---|
 | Claude does not use the plugin | Check the line in your instructions (Install, step 4) |
+| The plugin shows a plug in place of its icon | Nothing is wrong. The Claude app shows icons only for the plugins of its own directory |
 | Claude cannot find the folder | Add `Durable-Dispatch` to the chat, with the computer on. The name needs the two capital letters and the dash |
 | Work stopped halfway | Say `what was in progress?`, then `resume the prompt` |
 | `RUN_LIMIT` | The work reached its hours. Tell Claude to continue, or raise `max_prompt_hours` |

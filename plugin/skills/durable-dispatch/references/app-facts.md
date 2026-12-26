@@ -20,7 +20,8 @@ These skills name tools and limits of the Claude app. The app can change them. T
 - `Agent`: starts a subagent. Its `model` takes a family name (`haiku`, `sonnet`, `opus` or `fable`), and its `effort` takes `low`, `medium`, `high`, `xhigh` or `max`. An `effort` needs the word of the user or of a skill.
 - `TaskList` and `TaskGet`: the task list of the chat, and one task of it.
 - `create_trigger`, `list_triggers`, `update_trigger` and `delete_trigger` (name prefix `mcp__claude-code-remote__`): the scheduled tasks of the user's account. Each firing starts a new session. With `requires_local_device` true, the runs use the computer. A delete of a scheduled task also deletes the chats that it started, and it cannot be undone.
-- `SendMessage`: reaches only the agents of this session, not another chat.
+- `SendMessage`: reaches only the agents of this session, not another chat. It continues a helper that finished, with its context.
+- `rename_conversation` (name prefix `mcp__claude_ai__`): sets the title of this chat only, and only when the user asks for it. Outside auto mode, the user gets a card for it. No tool renames another chat.
 - `send_later`: a message into this chat at a later time, at least 1 minute ahead. The chat then continues.
 
 ## Limits and behavior

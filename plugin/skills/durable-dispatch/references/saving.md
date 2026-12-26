@@ -58,3 +58,11 @@ A test, a build, a benchmark or a simulation runs again only when it changed its
 - Choose the model and the effort before the task. A change in the middle makes the next message cost the whole chat again.
 - When a worker fails its check, start again one time with more effort and the exact error. Go up one model after that.
 - One chat is the default. Helpers and teams make large, independent parts faster, and they use more tokens in all. `ddctl team <id> map` works out how many chats help.
+
+## 8. What you load stays loaded
+
+Each text that a chat reads (a file, a reference file of this skill, a long output) stays in it to the end, and goes to the model again with each step. Nothing in this plugin and no command of a chat takes it out again.
+- Load late: read a reference file at the step that needs it, not at the start.
+- Load one time. After the app has shortened a long chat, read again only what the next step needs.
+- **To get rid of a text, never load it into this chat.** Give a part with much reading and a short result (a search through many files, a long log, a review) to a helper. Its context ends with it, and only the result comes back. This pays off when the part needs more than about 10 calls, because a helper has a start cost too.
+- For new work that has nothing to do with this chat, a new chat is the clean way. The records carry what it needs. For work on the same files, stay in this chat.

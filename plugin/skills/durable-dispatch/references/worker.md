@@ -2,12 +2,12 @@ Read by a worker that does one job from its ticket, and by a coordinator that is
 
 # Do a job (worker)
 
-Your coordinator gives you the ticket path and this file. Run ddctl, and read its exit codes and its timer and `CHECKPOINT_DUE` lines, as `SKILL.md` says. A worker in a cloud workspace sends files to the computer by the routes in `references/cloud.md`, beside this file.
+Your coordinator gives you the ticket path and this file. When a chat started you as a helper (`Agent`), start no helper and no other chat: with too much work for you, seal what is complete and say what is left. Run ddctl, and read its exit codes and its timer and `CHECKPOINT_DUE` lines, as `SKILL.md` says. A worker in a cloud workspace sends files to the computer by the routes in `references/transfer.md`, beside this file.
 
 1. `ddctl claim <id> <job> <holder> <minutes>`, at about twice your estimate. Exit 4 means that another session holds the job: stop. Do not use `claim --force`: ddctl refuses it without `--reason "<why>"`, and it records each forced claim. A `release` or a `pause` of a job that another holder has needs `--holder` with the name of that holder, or `--reason "<why>"`, which ddctl also records. ddctl stops with exit 2 when a command has an option that it does not know, or an extra word: correct the command.
 2. Read TICKET.md, and stay inside its Scope.
 3. Work on copies, not on the project files: only the apply step changes the project, with backups. A cloud worker may read small files with `cat` through `device_bash`, but stages each file it will change with `device_stage_files` and edits copies in its workspace. A new file needs no staging. A desktop worker builds each new file in the job's `files/` folder, or edits a copy in `scratch/` first. It never edits the project file. Get each base hash from the project file itself: `sha256sum <file>`, or `shasum -a 256 <file>` on macOS (through `device_bash` in a cloud session).
-4. Build these files in the job folder before you seal. A desktop worker writes them directly. A cloud worker builds them in its workspace, and sends all of them in one file transfer (`references/cloud.md`).
+4. Build these files in the job folder before you seal. A desktop worker writes them directly. A cloud worker builds them in its workspace, and sends all of them in one file transfer (`references/transfer.md`).
    - `files/<path>`: the full new content of each file to create or change, binary files included. Keep each file's line endings (LF or CRLF) as they are.
    - `CHANGES.txt`: one line per file, with paths relative to the project root and hashes of the current project files:
      `MODIFY <base sha256> <target sha256> <path>`, `NEW - <target sha256> <path>`, `DELETE <base sha256> - <path>`

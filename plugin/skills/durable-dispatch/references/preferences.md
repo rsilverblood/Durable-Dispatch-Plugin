@@ -29,8 +29,8 @@ Read by a session that reads, explains or changes a setting in PREFERENCES.md, o
 | `enable_user_prompt_to_override_max_prompt_hours` | on, off | `ddctl run start`: `on` lets the hours that a prompt states go above `max_prompt_hours`. A value that ddctl cannot read counts as off. Default on |
 | `test_sessions_max` | a number | `ddctl test-session`: the most test sessions (scheduled tasks that test the plugin) in one chat session. 0 means off. Default 0 |
 | `resume_prompt` | on, off | `ddctl index`: each line for stopped work ends with `resume: ASK` or `resume: TELL`. `ASK`: ask the resume question of the core skill. `TELL`: say it in one line |
-| `agent_max_idle_timeout` | seconds, 60 to 86400 | you and `ddctl timer`: an agent in a cloud workspace that has waited this long yields (`references/cloud.md`, "Time limits") |
-| `agent_max_running_timeout` | seconds, 60 to 86400 | you and `ddctl timer`: an agent in a cloud workspace that has run this long yields (`references/cloud.md`, "Time limits") |
+| `agent_max_idle_timeout` | seconds, 60 to 86400 | you and `ddctl timer`: an agent in a cloud workspace that has waited this long yields (`references/limits.md`, "Time limits") |
+| `agent_max_running_timeout` | seconds, 60 to 86400 | you and `ddctl timer`: an agent in a cloud workspace that has run this long yields (`references/limits.md`, "Time limits") |
 | `checkpoint_minutes` | minutes, or off | you: save your place before a wait of this length (`SKILL.md`, "Waits") |
 | `stale_days` | days | ddctl: the `STALE` line in the index |
 | `project_deletes` | ask, never | ddctl: `never` refuses each job with a `DELETE` line |

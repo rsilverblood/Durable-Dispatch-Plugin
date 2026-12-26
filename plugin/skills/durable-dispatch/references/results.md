@@ -53,7 +53,7 @@ ddctl writes one line into `real-world-results/AUTO.log` for each event below, a
 | `APPLY_RECOVERED` | `recover --fix` ends: `verdict=partial`, `none` or `all`. |
 | `ROLLBACK`, `RESTORED` | `rollback` or `restore` puts project files back. |
 | `TRANSFER_CAUGHT` | `seal` or `accept` finds a job file that does not match its hash. |
-| `CHECKPOINT_SAVED`, `CHECKPOINT_USED` | `ddctl saved <work>` and `ddctl saved <work> --used` (`references/cloud.md`). |
+| `CHECKPOINT_SAVED`, `CHECKPOINT_USED` | `ddctl saved <work>` and `ddctl saved <work> --used` (`references/transfer.md`). |
 | `GUARD_REFUSED` | ddctl refuses a step. `why=` is `path`, `drift`, `held`, `accept`, `conflict` or `refused`. |
 | `CHECKPOINT_MISSED`, `TIMER_OVERRUN`, `FORCED_CLAIM`, `FORCED_RELEASE` | a rule of the plugin was missed. |
 | `TASK_DONE`, `TOKEN_LIMIT` | a task ends (with its number of calls and seconds), or the worker tokens pass the limit. |

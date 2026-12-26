@@ -12,7 +12,7 @@
 #   - numbers read from files are checked before use, so file text never runs as code.
 # The functions stand in the order in which commands need them (order.py). bash reads the file from the top, so the most frequent commands run and end
 # before bash reads the rest: see "early exit". selfcheck.sh proves that no command ends before a function that it can reach.
-DDCTL_VERSION=1.25.0
+DDCTL_VERSION=1.25.1
 set -u
 export LC_ALL=C
 unset CDPATH
@@ -483,6 +483,9 @@ cmd_claim(){ # claim PID JOB HOLDER MINUTES [--force --reason "WHY"]
   if [ -n "$force" ]; then append_line "$(PD "$pid")/LOG.md" "$(stamp) FORCED_CLAIM $job by $who (holder before: $prev). Reason: $reason"
     auto_event FORCED_CLAIM project="$pid" holder="$who" job="$job"; fi
   echo "CLAIMED $job by $who for $mins min"
+  # A worker chat of a live team has other work now, so its title no longer fits (the user, 2026-12-26). The main chat, a helper of a chat and a claim of the same job again get no line
+  if [ -z "$live" ] && [ "${TST:-none}" = live ] && [ "$who" != "$TMASTER" ] && team_in "$pid" "$who"; then field_set "$d/TICKET.md" "Goal: "; h="${FIELD:0:100}"; field_set "$d/TICKET.md" "Scope: "
+    echo "NEW_WORK: this chat now does: $h (files: ${FIELD:0:100}). Give the chat a title that says so, or tell the user in one message (references/team-chat.md, \"Show what you do\")"; fi
   mins_since "$LT"; case "$pst" in   # evidence: a session goes on with work that another run left
     INTERRUPTED|APPLY_INTERRUPTED) auto_event INTERRUPTION_RESUMED project="$pid" job="$job" holder="$who" idle_min="$MS"; result_due INTERRUPTION_RESUMED;;
     YIELDED|WAITING) auto_event YIELD_CONTINUED project="$pid" job="$job" holder="$who" wait_min="$MS";; esac
@@ -847,6 +850,12 @@ team_in(){ # team_in PID CHAT: 0 when this chat is in the team now
   case "$l" in "J "*) is_num "${l#J }" && [ "${l#J }" -ge "$TSTART" ];; *) return 1;; esac; }
 team_of(){ # team_of PID HOLDER: 0 for the master, for a chat of the team, and for a worker of one of them (its name is CHAT.LABEL)
   local h="$2"; while :; do if [ "$h" = "$TMASTER" ] || team_in "$1" "$h"; then return 0; fi; case "$h" in *.*) h="${h%.*}";; *) return 1;; esac; done; }
+main_only(){ # main_only HOLDER WHAT: only a main chat makes other chats (the user, 2026-12-26). Refused for each chat that came into a team that has not ended, on each project, also after leave, dismiss or a stop, and for its helpers (CHAT.LABEL)
+  local h="$1" f p w a l; while :; do for f in "$ROOT"/projects/*/team/chats/"$h"/JOINED; do [ -f "$f" ] || continue; p="${f#"$ROOT/projects/"}"; p="${p%%/*}"; team_read "$p"; case "$TST" in live|stopped) ;; *) continue;; esac
+      [ "$TST" = live ] || [ "$(lease_holder "$ROOT/projects/$p/TASK.LEASE")" != "$1" ] || continue   # after a stop, the user made this chat the main chat (task take --new-prompt)
+      l=0; while read -r w a; do [ "$w" != J ] || l="$a"; done < "$f"; is_num "$l" && [ "$l" -ge "$TSTART" ] || continue
+      echo "ddctl: only a main chat starts other chats. $1 is a worker chat of the team of project $p, so $2 is refused. $(if [ "$TST" = live ]; then echo "Send the wish to the main chat: ddctl team $p say master \"TEXT\" --holder $h"; else echo "That team stopped, so start nothing, and end your turn. A main chat that has the same name by chance takes another name for --holder"; fi)" >&2; exit 4; done
+    case "$h" in *.*) h="${h%.*}";; *) return 0;; esac; done; }
 team_note(){ # team_note PID: part of signals. The master gives a sign of life. A chat of a stopped team gets TEAM_STOP, and the return code is 7
   [ -f "$ROOT/projects/$1/team/TEAM" ] || return 0; team_read "$1"
   case "$TST" in live) [ "$HOLDER" != "$TMASTER" ] || team_beat "$1"; return 0;; stopped) ;; *) return 0;; esac
@@ -974,7 +983,7 @@ case " $* " in *" --boot "*) BA=(); BF=""; while [ $# -gt 0 ]; do case "$1" in
 # early exit 1: bash reads no further for these commands
 case "$CMD" in log|timer|step|task|claim|progress|wait|checkpoint|ticket|route) run_cmd "$@"; exit;; esac
 case "$CMD" in help|-h|--help) cat <<'HELP'
-ddctl 1.25.0: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
+ddctl 1.25.1: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
 Exit codes: 0 done, 1 rejected, 2 refused or bad input, 3 wrong project folder, 4 held by
 another session, 5 conflict, 6 drift, 7 a time limit is reached (timer). While a lease is valid, only its holder can change the
 task or job: add --holder H (the name from "task start" or "claim") to the commands marked +H.
@@ -1951,8 +1960,17 @@ team_jobs(){ # team_jobs PID master|chat -> JOBEV: for the master, each job with
       append_line "$sf" "$n $st $LLAST"; JOBEV="${JOBEV}JOB $n $st"$'\n'
     else case "$st" in OPEN|YIELDED|INTERRUPTED) if team_ready "$1" "$n" && { [ -n "$bl" ] || { busy_load "$1"; bl=1; }; field_set "${j}TICKET.md" "Scope: "; scope_set "$FIELD"; ! busy_hit "$n" "" ${SC[@]+"${SC[@]}"}; }; then JOBEV="${JOBEV}JOB_READY $n $st"$'\n'; k=$((k+1)); [ "$k" -lt "$max" ] || break; fi;; esac; fi; done
   [ "$2" = chat ] && [ "$k" -gt 1 ] || return 0
-  n=$((i % k)); while [ "$n" -gt 0 ]; do JOBEV="${JOBEV#*$'\n'}${JOBEV%%$'\n'*}"$'\n'; n=$((n-1)); done
+  n=$((i % k)); while [ "$n" -gt 0 ]; do JOBEV="${JOBEV#*$'\n'}${JOBEV%%$'\n'*}"$'\n'; n=$((n-1)); done; team_near "$1"
   while [ "$k" -gt 5 ]; do JOBEV="${JOBEV%$'\n'*$'\n'}"$'\n'; k=$((k-1)); done; }
+team_near(){ # team_near PID: the JOB_READY lines of JOBEV in a new order. First come the jobs with a file or a folder that this chat worked on before: it knows these files, so it reads less again (the user, 2026-12-26)
+  # A job counts as its work when it held it at any time (the main chat holds it later, for the apply), and when it is sealed or finished. Only a chat that gets two or more jobs needs this
+  local j l n p a="" b="" hit mine=" "; for j in "$ROOT/projects/$1"/jobs/*/LEASE; do [ -f "$j" ] || continue; j="${j%/LEASE}"; [ -e "$j/MANIFEST.txt" ] || [ -e "$j/RESULT.md" ] || continue; hit=""
+    rows "$j/LEASE"; for l in ${ROW[@]+"${ROW[@]}"}; do case "$l" in [CF]" "*" $HOLDER "*|[CF]" "*" $HOLDER".*" "*) hit=1; break;; esac; done; [ -n "$hit" ] || continue
+    field_set "$j/TICKET.md" "Scope: "; scope_set "$FIELD"; for p in ${SC[@]+"${SC[@]}"}; do mine="$mine$p $p/ "; case "$p" in */*) mine="$mine${p%/*}/ ";; esac; done; done
+  [ "$mine" != " " ] || return 0
+  while IFS= read -r l; do [ -n "$l" ] || continue; n="${l#JOB_READY }"; n="${n%% *}"; field_set "$ROOT/projects/$1/jobs/$n/TICKET.md" "Scope: "; scope_set "$FIELD"; hit=""
+    for p in ${SC[@]+"${SC[@]}"}; do case "$mine" in *" $p "*|*" $p/ "*) hit="$p"; break;; esac; case "$p" in */*) case "$mine" in *" ${p%/*}/ "*) hit="${p%/*}/"; break;; esac;; esac; done
+    if [ -n "$hit" ]; then a="$a$l (near your last work: $hit)"$'\n'; else b="$b$l"$'\n'; fi; done <<< "$JOBEV"; JOBEV="$a$b"; }
 team_needs(){ # team_needs PID -> NEEDS: the last line of each need of the plan, "N|KIND|WHERE|WHAT". NN, NASK (questions that only the user answers), NASS (assumptions)
   local f="$ROOT/projects/$1/team/NEEDS" l k; NEEDS=""; NN=0; NASK=0; NASS=0; [ -f "$f" ] || return 0
   NEEDS="$(awk -F'|' '$1=="END"{split("",l); n=0; next} {if(!($1 in l)) o[++n]=$1; l[$1]=$0} END{for(i=1;i<=n;i++) print l[o[i]]}' "$f")"; [ -n "$NEEDS" ] || return 0
@@ -2032,7 +2050,7 @@ cmd_turbo(){ # turbo PID show | on 2x|4x|full --asked "THE WORDS OF THE USER" [-
   split_opts "$@"; set -- ${ARGS[@]+"${ARGS[@]}"}; local pid="${1:-}" act="${2:-show}" lv="${3:-}" asked="" code="" any="" ow="" oc="" ok="" oh="" w c k h g cap=64 mem x y n o l W C K R ov lf f fb=""; valid_pid "$pid"; [ -d "$ROOT/projects/$pid" ] || die "unknown project $pid"
   lf="$ROOT/projects/$pid/TASK.LEASE"; [ -n "$HOLDER" ] || die "turbo needs --holder: it counts for one chat"; case "$act" in on) [ $# -ge 3 ] || die "usage: ddctl turbo PID on 2x|4x|full --asked \"THE WORDS OF THE USER\" --holder H"; shift 3;; show|off) [ $# -le 2 ] || die "turbo $act takes no more words";; *) die "usage: ddctl turbo PID show | on 2x|4x|full | off --holder H";; esac
   if [ "$act" = off ]; then x="$(turbo_end "$HOLDER" "the chat ended it")"; echo "${x:-TURBO OFF already}"; return 0; fi
-  if [ "$act" = on ]; then while [ $# -gt 0 ]; do [ $# -ge 2 ] || die "option $1 needs a value"; case "$1" in --asked) asked="$(flat "$2")";; --confirmed) code="$2";; --anyway) any="$(flat "$2")";;
+  if [ "$act" = on ]; then main_only "$HOLDER" "Turbo Mode"; while [ $# -gt 0 ]; do [ $# -ge 2 ] || die "option $1 needs a value"; case "$1" in --asked) asked="$(flat "$2")";; --confirmed) code="$2";; --anyway) any="$(flat "$2")";;
       --workers|--chats|--tokens|--hours) is_num "$2" && [ "${#2}" -le 12 ] && [ "$2" -ge 1 ] || [ "$1 $2" = "--tokens none" ] || die "$1 takes a whole number from 1 up. Nothing was started"; case "$1" in --workers) ow="$2";; --chats) oc="$2";; --tokens) ok="$2";; *) oh="$2";; esac;;
       *) die "unknown option $1";; esac; shift 2; done; case "$lv" in 2x|4x|full) ;; *) die "the level is 2x, 4x or full, not $lv";; esac
     case "$asked" in *[![:space:]]*) ;; *) die "only the user starts Turbo Mode. Give the words of the user with --asked \"...\". Do not offer it";; esac
@@ -2141,7 +2159,7 @@ team_size(){ # team_size PID: one line for the main chat when the team is too la
   local pid="$1" d="$ROOT/projects/$1/team" x h n=0 b=0 idle="" u i who=" " l="" last=""; for x in "$d"/chats/*/; do x="${x%/}"; h="${x##*/}"; [ "$h" != "$TMASTER" ] && team_in "$pid" "$h" || continue; n=$((n+1)); who="$who$h "; done
   for x in "$ROOT/projects/$pid"/jobs/*/LEASE; do [ -f "$x" ] && lease_held "$x" || continue; x="${x%/LEASE}"; [ ! -f "$x/MANIFEST.txt" ] || continue; h="$LRH"; while :; do case "$who" in *" $h "*) case " $l " in *" $h "*) ;; *) l="$l $h"; b=$((b+1));; esac; break;; esac; case "$h" in *.*) h="${h%.*}";; *) break;; esac; done; done
   for h in $who; do case " $l " in *" $h "*) ;; *) idle="$idle $h";; esac; done; team_plan "$pid"; u="$PW"; [ "$BZ" = 0 ] || u="$b"; [ "$PJ" -gt 0 ] || u=0; [ "$u" -ge "$b" ] || u="$b"; l=""
-  if [ "$n" -gt "$u" ]; then i=$((n - u)); set -- $idle; [ $# -ge "$i" ] || i=$#; [ "$i" -eq 0 ] || { while [ $# -gt "$i" ]; do shift; done; l="TEAM_SIZE: $n chats are in the team, and the rest of the plan can use $u at the same time, so $i are too many: $*. Close each of them, because an idle chat only uses tokens: ddctl team $pid dismiss CHAT \"WHY\" --holder $TMASTER"; }
+  if [ "$n" -gt "$u" ]; then i=$((n - u)); set -- $idle; [ $# -ge "$i" ] || i=$#; [ "$i" -eq 0 ] || { while [ $# -gt "$i" ]; do shift; done; l="TEAM_SIZE: $n chats are in the team, and the rest of the plan can use $u at the same time, so $i are too many: $*. Give them other work first: a ticket for the next part, or for a new wish of the user, and they claim it by themselves. Close only a chat that you have no work for, because an idle chat only uses tokens: ddctl team $pid dismiss CHAT \"WHY\" --holder $TMASTER"; }
   elif [ "$BZ" = 0 ] && [ "$BN" -gt "$n" ] && [ "$n" -lt "$TCHATS" ] && [ $((TNOW - TSTART)) -ge 600 ]; then i="$BN"; [ "$i" -le "$TCHATS" ] || i="$TCHATS"; l="TEAM_SIZE: $n chats are in the team, and the rest of the plan can use $i: $((i - n)) more. Start one only when its work is worth about 56,000 tokens for the start"; fi
   [ -n "$l" ] || return 0; [ ! -f "$d/SIZE" ] || last="$(<"$d/SIZE")"; [ "$l" != "$last" ] || return 0; printf '%s\n' "$l" | atomic_write "$d/SIZE" || return 0; printf '%s\n' "$l"; }
 team_files(){ # team_files PID CHAT_FOLDER get PROJECT_DIR FILE... | put FILE TARGET "WHY"
@@ -2179,7 +2197,7 @@ cmd_team(){ # team PID need|map|start|join|leave|say|inbox|ack|wait|stop|end|sho
           if is_num "$x"; then h="$(printf '%s\n' "$NEEDS" | awk -F'|' -v n="$x" '$1==n{print $4}')"; [ -n "$h" ] || die "there is no need $x"; else h="$(flat "$x")"; h="${h//|//}"; x=$((NN+1)); fi
           if [ "$nk" = job ]; then valid_job "$nw"; [ -f "$(JD "$pid" "$nw")/TICKET.md" ] || die "no job $nw in project $pid"; fi;; *) die "usage: ddctl team PID need \"WHAT\"|N --known \"WHERE\" | --job JOB | --assumed \"WHAT\" | --ask --holder H, or need none \"WHY\"";; esac
       mkd "$d"; append_line "$d/NEEDS" "$x|$nk|$nw|$h"; echo "NEED $x recorded: $nk"; return 0;;
-    start) [ $# -eq 0 ] || die "usage: ddctl team PID start --asked \"THE WORDS OF THE USER\" [--minutes N | --hours N] [--chats N] [--judge go|ask \"WHY\"] [--verify true|false|auto] [--confirmed CODE] [--starts N] [--silence MINUTES] --holder H"
+    start) main_only "$HOLDER" "a team"; team_read "$pid"; [ $# -eq 0 ] || die "usage: ddctl team PID start --asked \"THE WORDS OF THE USER\" [--minutes N | --hours N] [--chats N] [--judge go|ask \"WHY\"] [--verify true|false|auto] [--confirmed CODE] [--starts N] [--silence MINUTES] --holder H"
       case "$asked" in *[![:space:]]*) ;; *) die "only the user starts a team. Give the words of the user with --asked \"...\". When the user did not ask for several chats, start no team, and do not offer one";; esac; [ "$TST" != live ] || die "a team is live already (master $TMASTER)"
       [ "$(task_get "$pd/TASK" status)" = active ] || die "the task of $pid is not active: start or take it first"; h="$(lease_holder "$pd/TASK.LEASE")" || die "the task has no valid lease: take it first"; [ "$h" = "$HOLDER" ] || held "the task" "$h" "$pd/TASK.LEASE"
       ! { run_read "$pid" && [ "$RK" = continuous ] && [ "$RST" = active ]; } || die "a continuous run is on. Its hourly task would start a stopped master again, and that breaks the kill switch. End the run first, or work with no team"
@@ -2453,6 +2471,7 @@ cmd_run(){ # run PID start HOURS|default [--prompt] +H | run PID watchdog TRIGGE
     start) [ $# -ge 3 ] || die "usage: ddctl run PID start HOURS|default [--prompt] --holder H"
       for o in "${@:4}"; do case "$o" in --prompt) pr=1;; *) die "unknown option $o for run start";; esac; done
       [ -n "$HOLDER" ] || die "run start needs --holder: the name from task start"
+      main_only "$HOLDER" "a continuous run"
       [ "$(task_get "$pd/TASK" status)" = active ] || die "the task of $1 is not active: start or take it first"
       h="$(lease_holder "$lf")" || die "the task has no valid lease: take it first"; [ "$h" = "$HOLDER" ] || held "the task" "$h" "$lf"
       run_hours
@@ -3051,6 +3070,7 @@ cmd_test_session(){ # test-session PID "LABEL" --holder H | test-session PID --c
   holder_sum TEST-SESSIONS.log "$HOLDER" 0 || true
   if [ "${2:-}" = --count ]; then [ $# -eq 2 ] || die "usage: ddctl test-session PID --count --holder H"; echo "$SUM"; return 0; fi
   [ $# -eq 2 ] && [ -n "$2" ] || die "usage: ddctl test-session PID \"LABEL\" --holder H | test-session PID --count --holder H"
+  main_only "$HOLDER" "a test session"
   mx="$(num "$(pref test_sessions_max 0)" 0)"
   [ "$mx" -gt 0 ] || die "refusing: test_sessions_max is 0 in PREFERENCES.md, so no chat starts a test session. Nothing was recorded"
   [ "$SUM" -lt "$mx" ] || die "refusing: chat session $HOLDER has started $SUM test sessions, and test_sessions_max is $mx. Nothing was recorded"

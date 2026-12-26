@@ -11,12 +11,12 @@ Read by a session that installs or updates ddctl, or that sets up the Durable-Di
    - The request is refused: do not repeat it. Say that small changes still work, but with no undo and no resume. Say how to go on later: "Add folder" in the Claude desktop app, then `Set up Durable Dispatch`. Write no help lines (`references/help.md`), because the plugin is not on yet.
    - The tools that reach the computer are missing or do not answer: the setup needs a chat in the Claude desktop app, with the computer on. Say that, and stop.
    - `platform` in `get_device_info` is `darwin` (a Mac): say that the plugin does not support macOS, and stop.
-   - Until the folder is connected, small work continues without snapshots, and a cloud session uses chat mode (`references/cloud.md`). In an unattended run, do not ask: report in one line that the folder is missing.
+   - Until the folder is connected, small work continues without snapshots, and a cloud session uses chat mode (`references/transfer.md`). In an unattended run, do not ask: report in one line that the folder is missing.
    The access is for one chat. Each new chat asks one time again, or the user adds the folder at the start.
 2. The script is `scripts/ddctl` in this skill's folder. Its version, SHA-256 and size are under "The script" below.
 3. Copy the file `ddctl` with the command under "The script" below. Do not retype the script, because retyped text can hold typos.
 4. Check that `shasum -a 256 ddctl` (or `sha256sum ddctl`) prints the hash under "The script". If not, copy the file again.
-5. Desktop session: `mkdir -p Durable-Dispatch/bin`, then write the file to `Durable-Dispatch/bin/ddctl`. Cloud session: send the copy with the file transfer route (`references/cloud.md`) to `~/Durable-Dispatch/bin/ddctl`, then check the hash on the desktop with `sha256sum`. Never type the script, or an encoded copy of it, into a command: it is too large (see "Size" under "The script"). An update writes over the old file in the same way. Do not `chmod` it: you run it with `bash`.
+5. Desktop session: `mkdir -p Durable-Dispatch/bin`, then write the file to `Durable-Dispatch/bin/ddctl`. Cloud session: send the copy with the file transfer route (`references/transfer.md`) to `~/Durable-Dispatch/bin/ddctl`, then check the hash on the desktop with `sha256sum`. Never type the script, or an encoded copy of it, into a command: it is too large (see "Size" under "The script"). An update writes over the old file in the same way. Do not `chmod` it: you run it with `bash`.
 6. After each install or update: `ddctl init-root <Durable-Dispatch folder>`, with the folder's path as your shell shows it. The first time, this writes `.ddctl-root`, `projects/` and a `PREFERENCES.md` with defaults, and prints `NEW_SETUP`: do "After the first setup" below. After an update, it adds the lines for new settings and writes this version's help text. It keeps the user's values and the user's own `#` comments. It prints one `ADDED` line for each new setting.
 7. Only when the user also asked for work in a project: `ddctl begin` or `ddctl keep` makes its records. By hand: `ddctl init <id> <project folder>`. `SKILL.md`, "Resume check", step 2, gives the rule for the id. This records the folder name and its identity: the first git commit, the content of up to three top-level files, and the names of its top-level entries.
 8. If the installed ddctl has the version under "The script" below, but SKILL.md names another version, the plugin and the computer are out of step. Use the installed ddctl, and tell the user in one line to install the waiting plugin update.
@@ -31,9 +31,9 @@ At `NEW_SETUP`, with a person there. A setup alone is no work: do not ask for pr
 
 ## The script
 
-- Version: `ddctl 1.25.0`
-- SHA-256 of the file: `bd425922ab370ea59af7e33ac38b48db6cd7016d86a6437b186e04403e825111`
-- Size: 3066 lines, about 330 KB. Bash on Linux, also the Linux shell that the Claude desktop app gives to Claude on Windows. macOS is not supported.
+- Version: `ddctl 1.25.1`
+- SHA-256 of the file: `33802f14efa9879b732a50ca1b732a5fcdedd586770c0a0dc07514e1631d247a`
+- Size: 3086 lines, about 330 KB. Bash on Linux, also the Linux shell that the Claude desktop app gives to Claude on Windows. macOS is not supported.
 
 The script is the file `scripts/ddctl` in this skill's folder. The "Base directory" line that shows when this skill loads gives the folder. Copy the file, and check its hash:
 
@@ -44,4 +44,4 @@ sha256sum ddctl        # or: shasum -a 256 ddctl
 
 Do not read the script into the conversation: it is too large (see "Size" above).
 
-The tests of ddctl are not part of the plugin. They are in the folder `tests/` of the source repository: `bash tests/simulate.sh all` runs 2074 checks, and `tests/mutate.sh` breaks 2094 copies of the script on purpose to show that each check can fail. Run them only in a disposable cloud workspace, because many broken copies are built to do harm.
+The tests of ddctl are not part of the plugin. They are in the folder `tests/` of the source repository: `bash tests/simulate.sh all` runs 2101 checks, and `tests/mutate.sh` breaks 2124 copies of the script on purpose to show that each check can fail. Run them only in a disposable cloud workspace, because many broken copies are built to do harm.

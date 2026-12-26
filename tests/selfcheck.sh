@@ -109,8 +109,8 @@ checks(){
   miss="$(for x in $DOCS; do awk '/^```/{c=!c; next} !c' "$x" | sed 's/`[^`]*`//g' | grep -n -i -E "(^|[^a-z])(don't|doesn't|can't|won't|isn't|aren't|it's|that's|you're|we're|they're|let's)([^a-z]|$)|;" | sed "s|^|$(basename "$x"): |" | cut -c1-70; done)"
   none "the skills and the README hold no contraction and no semicolon outside code" "$miss"
   none "each ddctl example in the skills and the README runs without a usage error" "$(examples)"
-  # A cap on the size of each text file (2.0.0): text that only grows costs each session that loads it
-  miss="$(for f in "$CORE" $REFS; do case "${f##*/}" in SKILL.md) x=15000;; protocol.md) x=17000;; *) x=14000;; esac; k="$(wc -c < "$f" | tr -d ' ')"
+  # A cap on the size of each text file (2.0.0): text that only grows costs each session that loads it. The files that most chats load have a lower cap (2.2.1)
+  miss="$(for f in "$CORE" $REFS; do case "${f##*/}" in SKILL.md) x=15000;; protocol.md) x=17000;; cloud.md) x=4000;; limits.md|transfer.md|team-chat.md) x=7500;; *) x=14000;; esac; k="$(wc -c < "$f" | tr -d ' ')"
       [ "$k" -le "$x" ] || echo "${f##*/} has $k bytes, the limit is $x"; done)"
   none "each skill file is at or below its size limit" "$miss"
   miss="$(grep -h -o -E '`[^`]*`' $DOCS | tr -d '`' | grep -o -E 'mcp__[A-Za-z_-]+|device_[a-z_]+|get_device_info|[A-Z][a-z]+([A-Z][a-z]+)+' | sort -u | while read -r x; do grep -q -F -- "\`$x\`" "$APPF" 2>/dev/null || echo "$x"; done)"

@@ -81,9 +81,10 @@ Then, only if the plan shows a gain:
 - `Use a team of chats for this plan. You are the main chat.`
 - `Use a team of 3 chats, for 2 hours at most, and show me the plan before you start.`
 - `Which chat works on which files?`
+- `Also add a page with opening hours.` (while the team works: a free chat takes it, with no new start)
 - `Stop the team.`
 
-One main chat gives out the parts, checks each result and puts it into your project. The others work in their own folders. Two chats never change the same file at the same time. When the main chat stops, all others stop too. When fewer chats are enough for the rest, the main chat closes the idle ones.
+One main chat gives out the parts, checks each result and puts it into your project. The others work in their own folders. Two chats never change the same file at the same time. When the main chat stops, all others stop too. A chat that is done gets the next work, and changes its title to fit. The main chat closes a chat only when there is no work for it.
 
 ## 8. Turbo Mode (high)
 

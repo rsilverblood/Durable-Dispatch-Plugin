@@ -1,4 +1,4 @@
-Read this file when the user asks for several chats that work together (a team, a swarm, "chats that talk to each other"), when a prompt says that your chat joins a team, or when ddctl prints `TEAM` or `TEAM_STOP`.
+Read this file when the user asks for several chats that work together (a team, a swarm, "chats that talk to each other"), or at a `TEAM` line: it is for the main chat (the master). When a prompt says that your chat **joins** a team, read `references/team-chat.md` and not this file. At `TEAM_STOP`, both kinds read "TEAM_STOP" there.
 
 # Teams of chats
 
@@ -29,8 +29,8 @@ A team is one master chat and some other chats that work on one project at the s
    - `--verify true|false|auto`: only when the user asked for another way than `team_verify_plan` ("show me the plan first", "do not ask me").
    - The time is at most `max_prompt_hours` (`--hours` also works). `--silence <3 to 10>` sets after how many minutes with no sign of life the team stops: 10 when you give none, 5 for a short team. A start is refused while a continuous run is on.
 5. **At `TEAM_CONFIRM`, stop and show the dialog.** ddctl started nothing. It wants a click of the user for: more worker chats than `team_max_chats`, another way than `team_verify_plan`, or the plan itself. Show one `AskUserQuestion` dialog with the questions and the options that ddctl printed, and do nothing else before the click. When a question is about the plan, show the map in plain words first. Only a click on the first option of each question is a yes. Then run the same command with `--confirmed <code>`: the code counts one time, for this plan and these numbers, for 30 minutes. A closed dialog, another answer, no dialog tool or no person: start no team above the settings. Never use the code without the click. More than 16 worker chats is never possible.
-6. Get the chats in. The user chooses:
-   - The user opens the chats, with the folders connected, and pastes: "Join the team of project <id> as linked-<label>. Use the durable-dispatch skill, references/team.md."
+6. Get the chats in. Only you, the main chat, or the user starts a chat. A worker chat starts none, and ddctl refuses its `team start`, Turbo Mode, continuous run and test session, also in other projects and after a stop. When a chat joins that you and the user did not start, dismiss it and tell the user. The user chooses:
+   - The user opens the chats, with the folders connected, and pastes: "Join the team of project <id> as linked-<label>. Use the durable-dispatch skill, references/team-chat.md. Rename this chat to what it works on, each time that this changes."
    - You start them: one scheduled task for each chat (`create_trigger`), with `run_once_at` 2 minutes ahead, `requires_local_device` true, `folders`: the Durable-Dispatch folder and the project folder, `name`: "Team <id>: linked-<label>", and that line as its `prompt`. Each one switches itself off after its start. Do not delete them: a delete also removes the chat. When the app refuses to create them, do not look for another way: the user opens the chats.
 7. **Do not stop by yourself.** While the team is live, only the user, the end of the work or the end of the time stops you. A turn that you end stops all chats.
    - In `device_bash`, with `timeout_ms` 180000: `ddctl team <id> wait --holder <holder>`. It returns when something needs you, and it is your sign of life. Then do the work that it names, and run it again. Do not write "I wait for the chats" and end your turn.
@@ -43,42 +43,28 @@ A team is one master chat and some other chats that work on one project at the s
 | Line | What to do |
 |---|---|
 | `JOB <job> SUBMITTED` | Review, apply, test and finish it now (`references/protocol.md`, section 5). |
-| `JOB <job> YIELDED` or `INTERRUPTED` | A chat of the team takes it at its next wait. When no chat is left, start one. |
+| `JOB <job> YIELDED` or `INTERRUPTED` | A chat of the team takes it at its next wait, also a free one. Start a new chat only when none is left. |
 | `JOB <job> FAILED` or `BLOCKED` | Read the reason. Write a new ticket, or ask the user. |
 | `MSG <n> from <chat> (...)` | Answer with `ddctl team <id> say <chat> "<text>" --kind answer --holder <holder>`, then run the `ACK_DUE` line. |
 | `JOB <job>-put-<chat>-<n> SUBMITTED` | A chat asks you to put a file into the project. Read PROPOSAL.md and the file, then apply it as each other job, or finish it as `REJECTED` with the reason. |
-| `TEAM_SIZE: ... too many` | The rest of the plan can use fewer chats. Close the idle ones that ddctl names: `ddctl team <id> dismiss <chat> "<why>" --holder <holder>`. |
-| `TEAM_SIZE: ... more` | The next steps can use more chats, inside the number that the user agreed to. Start one when the work is worth its start cost, as in step 6. |
+| `TEAM_SIZE: ... too many` | Some chats have no work. Give them other work first ("Use a free chat again" below). Close only a chat that you have no work for: `ddctl team <id> dismiss <chat> "<why>" --holder <holder>`. |
+| `TEAM_SIZE: ... more` | The next steps can use more chats, inside the number that the user agreed to. When no chat is free, start one if the work is worth its start cost, as in step 6. |
 | `TIME_LEFT` | The team stops by itself soon. Apply the sealed jobs first, and issue no new ones. |
 | `NOTHING_NEW` | Wait again. When it names sealed jobs, do those first. |
 
 9. `ddctl team <id> show` says who is in the team and who works on which job. To keep a job back, pause it (`ddctl pause`): it is then not ready for a chat.
-10. When each job is finished: `ddctl task <id> done --holder <holder>`. It also ends the team. Report the result of the whole project, not of each chat.
+10. When each job is finished, look one time for more work that the user gave you for this project. Put it into new tickets of this task, and the free chats take it. With none: `ddctl task <id> done --holder <holder>`. It also ends the team. Report the result of the whole project, not of each chat.
 
-## A chat of the team
+## Use a free chat again
 
-1. When the Durable-Dispatch folder is not connected to this chat, ask for it. Do the resume check for this project only, with no `ddctl archive`. Then `ddctl team <id> join --holder <holder>`, with the name that the prompt gives you.
-2. Run `ddctl team <id> wait --holder <holder>` in `device_bash`, as the master does.
-3. `JOB_READY <job> <state>`: claim the first job on the list (5 jobs at most: `ddctl claim <id> <job> <holder> <minutes>`, with `--boot` as `references/cloud.md` says). The order of the list is your own, so that not all chats claim the same job. Exit 4 means that another chat was faster: take the next one, or wait again. Do the job as `references/worker.md` says, and seal it. Small text files go straight into the job folder with `device_bash`, with no file transfer. Do not apply it, and change nothing outside your own folders.
-   - **Files of the project:** `ddctl team <id> get "<project folder>" <file>... --holder <holder>` puts copies into `team/chats/<holder>/work`. Do not open the project folder with another tool. `PROJECT_BUSY` (exit 4): the master writes now, try again in a minute.
-   - **One file for the project, outside a job:** put it into your `work` folder, then `ddctl team <id> put <file> <its place in the project> "<why>" --holder <holder>`. The master checks it and puts it in.
-4. `MSG`: read it, act on it inside your ticket, and run the `ACK_DUE` line. Ask with `ddctl team <id> say master "<question>" --kind question --holder <holder>`. While you wait for the answer, go on with what does not depend on it.
-5. `TIME_LEFT`: claim no job that takes longer than the time that is left. Seal or yield the one that you have.
-6. `NOTHING_NEW` four times in a row: `ddctl team <id> leave --holder <holder>`, and end your turn. The master starts a new chat when there is work, and an idle chat only uses tokens.
-7. `TEAM_ENDED` or `TEAM_DISMISSED`: seal or yield what you have, and end your turn. Dismissed means that the rest of the plan needs fewer chats, not that your work was wrong.
-8. A helper of your own that claims a job uses the name `<your holder>.<label>`. It belongs to the team through you.
+A chat that finished its job is worth keeping: a new one uses about 56,000 tokens before its first step. Go through this list, and stop at the first line that fits:
+1. **A ready job is left.** Do nothing. The free chat gets it at its next wait, and ddctl puts the jobs near its last work first.
+2. **The plan has a next part, or the user asked for something else in this project.** Write a ticket for it. No new start and no message is needed.
+3. **A sealed job needs a second look, or a test runs long.** Make that a ticket too, when it saves you time. Do not invent work to keep a chat busy.
+4. **Nothing is left for it.** Close it now, because each wait of an idle chat uses tokens.
 
-A message has at most 500 characters. Put more into a file of your job folder, and name the file. Never put a password or a key into a message: ddctl refuses text that looks like one.
+Take a new chat in place of a free one only when both are true: the work has nothing to do with the files that the free chat knows, and that chat has a long history (three or more large jobs). Each of its steps carries the whole history. ddctl cannot see the size of a chat, so this is your judgment.
 
-## TEAM_STOP
+A chat that ended its turn cannot be woken by another chat, only by the user. So give it the next work while it still waits.
 
-`TEAM_STOP` (exit 7) goes to each chat of the team, also to the master: no sign of life from the master for the minutes of `--silence` (10 when none was given), a stop order, or the time is over. The line can also follow a command that succeeded, with exit 0: that step is saved. So read the text of each answer, not only the exit code. Run each ddctl command alone, not in one call with the next long step: in a test, a chat saw the stop only after its next long step. Then:
-1. Save your place: seal the job if it is complete, or `ddctl yield` it with the next step.
-2. Start nothing new, stop your own helpers, and end your turn with one line that says where the work stands. Do not call `send_later`, and do not run `leave`.
-
-ddctl refuses `claim`, `ticket` and `apply` in a stopped team, so no new work starts. It cannot end a chat from outside. So tell the user how fast it is:
-- STOP in the master chat: the others get `TEAM_STOP` at their next ddctl command after the minutes of `--silence`. That is mostly 10 to 13 minutes after the click, or 5 to 8 with `--silence 5`, and later for a chat that is in one long step.
-- "Stop the team" in any chat of the team: run `ddctl team <id> stop "<why>" --holder <holder>`. The others get it at their next command, and a chat that waits gets it in about 5 seconds.
-- A computer that sleeps longer than that also stops the team.
-
-To go on later, the user asks for it in one chat. That chat takes the task (`ddctl task <id> take <holder> 30 --new-prompt`) and starts a team again (with new needs, because the plan changed), or it does the rest alone. The master of the stopped team runs `ddctl team <id> end --holder <holder>` before it works alone.
+**Helpers of your own** (`Agent`) follow the same list: continue the same helper with `SendMessage` and the path of the next ticket, when that job is near its last one and ready within about 5 minutes. After a longer pause, or for other files, a new helper costs less.

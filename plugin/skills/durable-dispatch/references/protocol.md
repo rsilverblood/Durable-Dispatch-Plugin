@@ -22,7 +22,7 @@ Read this file when a task is one job or a plan (`SKILL.md`, "Size the task"). I
 
 **Shared resources.** Workers that share one test queue, the cores of one machine, or a tool that runs one call at a time do not finish sooner when there are more of them than the resource can serve: they wait, and each wait uses usage. Run `nproc` to see the cores. When the first results show workers that wait for the resource, start no more.
 
-**Worker plan.** List the jobs and what each needs from the others. Start a worker only for a job that is ready: the jobs that it depends on are sealed or applied. Do not start a worker that must wait for another job. When a worker finishes and its next job in the same area is ready within `agent_max_idle_timeout`, continue that worker with its context. Before a fan-out, give a one-line cost note, for example "4 workers, Sonnet, about 15 tool calls each".
+**Worker plan.** List the jobs and what each needs from the others. Start a worker only for a job that is ready: the jobs that it depends on are sealed or applied. Do not start a worker that must wait for another job. When a worker finishes, use it again before you start a new one: continue it (`SendMessage`, with the path of the next ticket) when a job near its last one is ready within about 5 minutes. For other files, or after a longer pause, a new worker costs less. Before a fan-out, give a one-line cost note, for example "4 workers, Sonnet, about 15 tool calls each".
 
 ## 1. Install or update ddctl
 
@@ -109,7 +109,7 @@ Read `references/archive.md` at each desktop resume check, and when ddctl prints
 ## 9. Cloud sessions: device_bash, saving, chat mode
 
 What a cloud session may run through `device_bash`, and the routes to save files on the computer: file transfer, here-document, chat mode.
-Read `references/cloud.md`, "Save files on the computer", when you work in a cloud workspace and must send a file to the computer, when a `device_bash` call fails or its tool is missing, or when ddctl prints `CHECKPOINT_DUE:`.
+Read `references/transfer.md` when you work in a cloud workspace and must send a file to the computer, when a `device_bash` call fails or its tool is missing, or when ddctl prints `CHECKPOINT_DUE:`.
 
 ## 10. Daily digest (optional)
 
@@ -119,29 +119,3 @@ Offer this once, after the first project is set up: a daily scheduled task that 
 
 `Durable-Dispatch/PREFERENCES.md` holds one `key: value` line for each setting. `ddctl prefs` prints the values in use, `ddctl prefs --check` names lines that it cannot read, and `ddctl prefs --classes` says if ddctl enforces, signals or only stores each setting. Change a value only when the user asks, and then with `ddctl prefs set <key> <value> --holder <holder>`, which keeps the file readable for ddctl.
 Read `references/preferences.md` when you explain or change a setting, or when `ddctl prefs --check` prints a line. It says who acts on each setting.
-
-| Key | Values |
-|---|---|
-| `plan` | pro, max5, max20, ultra, team-standard, team-premium, enterprise-standard, enterprise-premium, unknown |
-| `fable` | never, ask, auto |
-| `mode` | eco (0 workers), normal (4), fast (8), auto |
-| `max_workers` | a number |
-| `worker_token_limit` | a number, or none |
-| `exceed_worker_token_limit` | ask, stop |
-| `test_sessions_max` | a number |
-| `resume_prompt` | on, off |
-| `agent_max_idle_timeout` | seconds, 60 to 86400 |
-| `agent_max_running_timeout` | seconds, 60 to 86400 |
-| `checkpoint_minutes` | minutes, or off |
-| `stale_days` | days |
-| `project_deletes` | ask, never |
-| `linked_apply` | ask, auto, never |
-| `linked_apply_max_files` | files, or off |
-| `protected` | name patterns, or none |
-| `test_patterns` | name patterns, or none |
-| `archive_after_days` | days |
-| `size_warn` | a size, such as 1GB |
-| `enable_auto_purge` | enable, disable, ask |
-| `auto_purge_days` | days |
-| `real_world_results` | on, off |
-| `results_reading` | measure, ask, never |

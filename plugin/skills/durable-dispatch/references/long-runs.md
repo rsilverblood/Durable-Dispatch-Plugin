@@ -33,7 +33,7 @@ Start one only when the user asks for work that runs on by itself, such as "run 
 
 ## While the run goes on
 
-- Work in steps, as in each task. At `WRAP_UP`, yield the task and take it again in the same turn (`references/cloud.md`, "Time limits").
+- Work in steps, as in each task. At `WRAP_UP`, yield the task and take it again in the same turn (`references/limits.md`, "Time limits").
 - Wait with the monitor, not with `sleep`. In `device_bash`, with `timeout_ms` 180000: `timeout 170 bash "<Durable-Dispatch>/bin/ddctl" monitor <id> --seconds 150 --holder <holder>`. It checks each 30 seconds, and it ends early when a line asks for an action. It also keeps your lease.
 - Ask the user no question while the run goes on. Take the most reasonable reading, record it with `ddctl log`, and go on. Before an action that you cannot undo, save your place, yield the task with `--wait-for "the user's answer: <question>"`, ask, and end the turn.
 - When your turn must end before the run is over, save the next step, then call `send_later` with `delay_minutes` 1 and the message "Continue the continuous run of project <id> from the records." The watchdog continues the work if that wake does not come.

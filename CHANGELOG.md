@@ -2,6 +2,15 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.2.1 (2026-12-26, ddctl 1.25.1): free chats get new work, and each chat loads less text
+
+- **A free chat gets new work.** In a team, a chat that finished its job waits for the next one in place of a stop. `ddctl team ... wait` puts the jobs near its last files first (`near your last work`). The line `TEAM_SIZE` now tells the main chat to give a free chat other work first, and to close it only when there is none. A wish that the user adds while the team works becomes a ticket, and a free chat takes it.
+- **Its title fits the work.** When a chat of a team claims another job, the script prints `NEW_WORK`. The chat then renames itself (`rename_conversation`), when the app has that tool and allows it. If not, it writes one message for the user: what it does now, in which files, and what it did before. A chat can rename only itself.
+- **Only a main chat starts other chats.** A worker chat starts none, and a helper starts neither a chat nor a helper. So their number cannot grow by itself. The script refuses `team start`, `turbo on`, `run start` and `test-session` for each chat that came into a team as a worker, and for its helpers: in each project, after it left, and after a stop, until that team has ended. The script cannot see the tools of the Claude app, so for a scheduled task the rule is an instruction.
+- **Each chat loads less text.** `references/cloud.md` is now three files (`cloud.md`, `limits.md`, `transfer.md`), and `references/team.md` is two (`team.md` for the main chat, `team-chat.md` for the others). The table of all settings is only in `references/preferences.md`. With the default settings, a small edit with records in a linked chat loads 32 KB (before: 42 KB), one job 54 KB (before: 65 KB), a worker chat of a team 32 KB (before: 49 KB), the main chat of a team 66 KB (before: 73 KB).
+- `references/saving.md` says how to keep a text out of a chat: load late, load one time, and give a part with much reading to a helper. A text that a chat has read cannot be unloaded.
+- The self-check has lower size limits for the files that most chats load.
+
 ## 2.2.0 (2026-12-26, ddctl 1.25.0): several chats with one master, permissions between projects, recommendations that fit you, and less compute
 
 - New command `ddctl team`, only for a team that you ask for: one chat is the master, and other chats do its jobs. They talk through files, one `speak.md` and one `ack.md` for each chat.
