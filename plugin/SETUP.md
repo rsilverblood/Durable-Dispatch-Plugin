@@ -126,7 +126,7 @@ Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -All -
 
    ![The address, the blue switch Sync automatically, and the button Sync](assets/setup/4-sync.svg)
 
-7. Type `Durable Dispatch` into the search field of the Plugins page. Click the plugin, and add it.
+7. Type `Durable Dispatch` into the search field of the Plugins page. Click the plugin **Durable Dispatch**, and add it. A second one with the name **Durable Dispatch Autosave** can stand beside it. Leave it out: it is an experimental extra for the Code tab, and normal chats do not need it.
 
 *It worked when* you see Durable Dispatch under **Your plugins** in the desktop app on this computer. The app shows a picture of a plug and not the icon of the plugin. That is normal.
 

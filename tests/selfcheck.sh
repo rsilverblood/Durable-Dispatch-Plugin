@@ -124,7 +124,7 @@ checks(){
   none "the skills and the README hold no contraction and no semicolon outside code" "$miss"
   none "each ddctl example in the skills and the README runs without a usage error" "$(examples)"
   # A cap on the size of each text file (2.0.0): text that only grows costs each session that loads it. The files that most chats load have a lower cap (2.2.1)
-  miss="$(for f in "$CORE" $REFS; do case "${f##*/}" in SKILL.md) x=4300;; work.md) x=9000;; protocol.md) x=11000;; cloud.md) x=4000;; plan.md) x=5000;; records.md|limits.md|transfer.md) x=7500;; team-chat.md) x=8500;; team.md) x=13800;; *) x=13000;; esac; k="$(wc -c < "$f" | tr -d ' ')"
+  miss="$(for f in "$CORE" $REFS; do case "${f##*/}" in SKILL.md) x=4600;; undo.md) x=6000;; work.md) x=9000;; protocol.md) x=11000;; cloud.md) x=4000;; plan.md) x=5000;; records.md|limits.md|transfer.md) x=7500;; team-chat.md) x=8500;; team.md) x=13800;; *) x=13000;; esac; k="$(wc -c < "$f" | tr -d ' ')"
       [ "$k" -le "$x" ] || echo "${f##*/} has $k bytes, the limit is $x"; done)"
   none "each skill file is at or below its size limit" "$miss"
   miss="$(grep -h -o -E '`[^`]*`' $DOCS | tr -d '`' | grep -o -E 'mcp__[A-Za-z_-]+|device_[a-z_]+|get_device_info|[A-Z][a-z]+([A-Z][a-z]+)+' | sort -u | while read -r x; do grep -q -F -- "\`$x\`" "$APPF" 2>/dev/null || echo "$x"; done)"
@@ -151,6 +151,16 @@ checks(){
   none "the listing and the guide warn about usage, and name each costly feature" "$miss"
   miss="$(for f in "$LISTING" "$README" "$P/NOTICE.md" "$P/.claude-plugin/plugin.json"; do grep -q 'rsilverblood' "$f" || echo "${f##*/} does not name the author"; done; grep -rn 'Copyright (C) 2026' "$P" --include=*.md | grep -v 'Copyright (C) 2026 rsilverblood' | cut -c1-90)"
   none "each file names the author in one way" "$miss"
+  # The extra plugin with the hook (2.3.0) stands beside plugin/ in the repository. It is a plugin of its own, so that nobody gets a hook without a choice
+  local as="$P/../autosave" n; n="$(sed -n 's/^ *"version": "\(.*\)".*/\1/p' "$P/.claude-plugin/plugin.json")"
+  miss="$([ ! -e "$P/hooks" ] || echo "the main plugin has a hook"; grep -q "\"version\": \"$n\"" "$as/.claude-plugin/plugin.json" || echo "the extra plugin has another version"; grep -q "^Version $n\. " "$as/README.md" || echo "its README has another version"
+      [ "$(cd "$as" 2>/dev/null && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./.claude-plugin/plugin.json ./LICENSE ./NOTICE.md ./README.md ./hooks/hooks.json ./hooks/save-before-edit.sh " ] || echo "the extra plugin has other files"
+      cmp -s "$P/LICENSE" "$as/LICENSE" && cmp -s "$P/NOTICE.md" "$as/NOTICE.md" || echo "its license texts are not the ones of the plugin"; grep -q 'Experimental' "$as/README.md" || echo "its README does not say that it is experimental"
+      if grep -n -E 'curl|wget|/dev/tcp|(^|[^a-z])rm ' "$as/hooks/save-before-edit.sh"; then echo "the hook deletes or uses the network"; fi)"
+  none "the extra plugin with the hook has the version of the plugin, its license texts and only its own files" "$miss"
+  x="$(sed -n 's/^ALL_FILES=\([0-9]*\); ALL_MB=\([0-9]*\) .*/\1 files and \2 MB/p' "$DD")"
+  miss="$([ -n "$x" ] || echo "ddctl has no limit for a whole folder"; for f in "$LISTING" "$README" "$K/references/undo.md" "$K/references/help.md"; do grep -q -F "$x" "$f" || echo "${f##*/} does not give $x"; done)"
+  none "the texts give the limits of a saved folder as ddctl does" "$miss"
   # The functions of ddctl stand in the order in which commands need them: an early exit before a function that a command can reach would break that command
   if [ -f "$HERE/order.py" ] && command -v python3 >/dev/null; then miss="$(python3 "$HERE/order.py" "$DD" --check 2>&1 | grep 'is defined after')"; else miss="order.py or python3 is missing"; fi
   none "no command of ddctl ends before a function that it can reach" "$miss"
@@ -215,6 +225,9 @@ a worker chat asks for its permissions at its start, and only the main chat spea
 the listing and the guide warn about usage, and name each costly feature ~~ README.md ~~ s/^> \*\*Before you use it:.*/> Use it./
 the listing and the guide warn about usage, and name each costly feature ~~ GUIDE.md ~~ s/teams of chats and Turbo Mode can raise/teams of chats can raise/
 each file names the author in one way ~~ NOTICE.md ~~ s/^Copyright (C) 2026 rsilverblood/Copyright (C) 2026 Somebody/
+the extra plugin with the hook has the version of the plugin, its license texts and only its own files ~~ ../autosave/.claude-plugin/plugin.json ~~ s/"version": "[^"]*"/"version": "0.0.1"/
+the extra plugin with the hook has the version of the plugin, its license texts and only its own files ~~ ../autosave/hooks/save-before-edit.sh ~~ $s/$/; curl x/
+the texts give the limits of a saved folder as ddctl does ~~ skills/durable-dispatch/references/undo.md ~~ s/300 files and 30 MB/200 files and 30 MB/
 no command of ddctl ends before a function that it can reach ~~ skills/durable-dispatch/scripts/ddctl ~~ /^bytes_of(){/,/^}/{H;d};$G
 DEFECTS_END
 )"
@@ -228,7 +241,7 @@ W="$(mktemp -d "${TMPDIR:-/tmp}/ddself.XXXXXX")" || exit 2; trap 'rm -rf -- "$W"
 clean="$(bash "$0" "$P")"; printf '%s\n' "$clean" | tail -n 1 | grep -q ', 0 failed$' || { echo "the plugin must pass the self-check first:"; printf '%s\n' "$clean" | grep FAIL; exit 1; }
 total="$(printf '%s\n' "$clean" | grep -c '^  ok   ')"; n=0; caught=0
 while IFS= read -r l; do [ -n "$l" ] || continue; n=$((n+1)); name="${l%% ~~ *}"; l="${l#* ~~ }"; f="${l%% ~~ *}"; prog="${l#* ~~ }"
-  rm -rf "$W/p"; cp -R "$P" "$W/p"; sed -i "$prog" "$W/p/$f"
+  rm -rf "$W/p" "$W/autosave"; cp -R "$P" "$W/p"; cp -R "$P/../autosave" "$W/autosave"; sed -i "$prog" "$W/p/$f"
   if cmp -s "$P/$f" "$W/p/$f"; then echo "  NOT_PLANTED $name"; continue; fi
   out="$(bash "$0" "$W/p")"
   if printf '%s\n' "$out" | grep -q -F "  FAIL $name"; then caught=$((caught+1)); echo "  caught   $name"; else echo "  MISSED   $name"; fi

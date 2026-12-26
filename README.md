@@ -8,7 +8,7 @@ Claude can change many files in one step, and sometimes you see only the next da
 
 A larger task can also stop at any time: a usage limit is reached, the app closes, or you go on in a new chat. Durable Dispatch writes down each step on your computer, so the next chat knows what is done, what failed and what comes next.
 
-Version 2.2.7. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
+Version 2.3.0. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -18,7 +18,7 @@ Version 2.2.7. The author tested it on one Windows computer, and one other perso
 
 **The two main functions**
 
-- **Undo.** Say `Undo the last change`, also days later and in a new chat. Say it again to go further back. Changed, deleted and renamed files come back. Before an undo, the plugin saves the files as they are now, so you can take the undo back too.
+- **Undo.** Say `Undo the last change`, also days later and in a new chat. Say it again to go further back. Changed, deleted and renamed files come back. Before an undo, the plugin saves the files as they are now, so you can take the undo back too. Ask `What would an undo change?` to see the list of files first.
 - **Work that continues.** Each larger task has a written next step, and a list of approaches that failed. A new chat can start from it.
 
 **In the background**
@@ -48,9 +48,9 @@ Both are good, and this plugin replaces neither of them. It fills the gap betwee
 | **How** | A menu with your earlier prompts | One sentence: `Undo the last change` | Commands, or a git program |
 | **What comes back** | Files that Claude changed with its edit tools, and the conversation | Files that Claude saved before the change, also when a shell command changed or deleted them | Each file that is in a commit |
 | **From a new chat** | No. You must resume the old session first | **Yes** | Yes |
-| **How long** | About 30 days, and the last 100 prompts of a session | No time limit. Claude asks you before it deletes old copies | No time limit |
+| **How long** | About 30 days, and the last 100 prompts of a session | No time limit. By default, Claude asks you before it deletes old copies | No time limit |
 | **Your own later edits** | Can be lost | Claude asks you first when a file changed again more than an hour later. An undo also saves the files as they are, so nothing is lost | git shows a conflict |
-| **What it misses** | Files that only a shell command changed, and most edits of helper agents | Files that Claude did not save first, and protected names such as `.env` | All that is not in a commit |
+| **What it misses** | Files that only a shell command changed, and most edits of helper agents | Files that Claude did not save first, and protected names such as `.env`. Claude must tell you before the change when something has no undo | All that is not in a commit |
 | **Cost** | Nothing | A short text in each chat, and one short call for a small edit | Nothing, but you must learn it |
 
 The facts about `/rewind` come from the [page of Anthropic about checkpoints](https://code.claude.com/docs/en/checkpointing) (December 2026).
@@ -130,6 +130,12 @@ In Claude Code (2.1.275 or later), this line installs the plugin:
 /plugin install durable-dispatch --marketplace rsilverblood/Durable-Dispatch-Plugin
 ```
 
+**Extra for Claude Code: autosave (experimental).** The marketplace has a second plugin, **Durable Dispatch Autosave**. It saves each file by itself before Claude changes it with an edit tool, so the undo also works when Claude forgets to save. It works only in local sessions of Claude Code (the Code tab, a terminal, an editor). Normal chats of the Claude app do not need it, and it does not help there. Nobody tested it on Windows yet, where it needs [Git for Windows](https://git-scm.com/downloads/win). Set up Durable Dispatch first, then read its [README](https://github.com/rsilverblood/Durable-Dispatch-Plugin/blob/main/autosave/README.md).
+
+```
+/plugin install durable-dispatch-autosave --marketplace rsilverblood/Durable-Dispatch-Plugin
+```
+
 If you change your plan later, say for example `Set my plan to max20`. With no plan set, Claude never uses Fable and never asks about it.
 
 ## Try it
@@ -150,6 +156,8 @@ Two shortcuts show the plugin itself. Type `/` in the message box and choose one
 | You say | Claude does |
 |---|---|
 | `undo the last change` | Puts back the files of the last small edit or finished job |
+| `what would an undo change?` | Lists each file: changes, comes back or goes away. It changes nothing |
+| `save the folder first, then run ...` | Saves a whole folder (300 files and 30 MB at most) before a command that can change many files |
 | `resume the handoff` | Continues work that another chat prepared |
 | `resume the prompt` | Continues a task that stopped before it finished |
 | `what was in progress?` | Reports open work and changes nothing |
@@ -198,7 +206,7 @@ What the script can write, delete and refuse, what it cannot stop, and how to re
 
 - **Claude follows the skill most of the time, not each time.** In 12 trials with new sessions (2.0.0-test.1), Claude obeyed 120 of 123 rules. The script enforces the most important rules by itself.
 - **What a chat has read stays in it.** The plugin loads each of its texts only when a step needs it. But no plugin can take a text out of a chat again. For new work that has nothing to do with the chat, start a new one.
-- **Undo has limits.** It covers changes that Claude made while the plugin was in use. Files with protected names, such as `.env`, get no copy. When a file changed again later, Claude asks you before it puts the old text back.
+- **Undo has limits.** It covers changes that Claude made while the plugin was in use. Files with protected names, such as `.env`, get no copy. A folder with more than 300 files or 30 MB cannot be saved as a whole. When a file changed again later, Claude asks you before it puts the old text back.
 - **Long runs need your computer to be on.** While it is off or asleep, nothing continues, and the hours count on. The setting **Keep computer awake** helps (Settings, **Desktop app**), but a closed lid still puts it to sleep. The author has used long runs several times.
 - **Teams of chats are new.** Three tests with 5 real chats passed, all with invented projects. In one of them, a click on STOP in the main chat ended the 4 workers within 7 minutes. No large real project was tested yet.
 - **The check for secrets is simple.** It can miss a key with an unusual shape.
@@ -223,7 +231,7 @@ There is no guarantee of support. You can report a problem in the [Issues](https
 
 ## How it is built
 
-The plugin is one skill with reference files, two short commands (`/ddhelp` and `/ddsetup`), and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. The test suite has 2,126 checks. For 2,124 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. Another test damages settings and records on purpose (`fuzz.sh`). The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
+The plugin is one skill with reference files, two short commands (`/ddhelp` and `/ddsetup`), and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. The test suite has 2,212 checks. For 2,210 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. Another test damages settings and records on purpose (`fuzz.sh`). The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
 
 ## License
 

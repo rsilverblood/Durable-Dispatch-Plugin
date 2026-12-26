@@ -20,12 +20,19 @@ You now know the most important part: a small change is saved first, and one sen
 ## 2. Undo (low)
 
 - `Undo the last change.`
+- `What would an undo change?` Claude lists the files, and nothing changes.
 - `Undo the change before that too.`
 - `What can I undo in my-shop?`
 - `Take the undo back.`
 - `/ddhelp do I need this when I have /rewind or git?`
 
-It works days later, and in a new chat. When a file changed again after Claude's edit, maybe by you, Claude asks before it puts the old text back. Your own edits, and files such as `.env`, have no copy.
+It works days later, and in a new chat. When a file changed again more than one hour after a small edit, maybe by you, Claude asks before it puts the old text back. Before each undo, the plugin saves the files as they are, so nothing is lost. Files such as `.env` have no copy, and Claude says so before it changes one.
+
+Some commands change many files, and nobody can name them before. Then save the folder first (up to 300 files and 30 MB):
+
+- `Save the folder src first, then run the generator.`
+
+Do you use Claude Code (the Code tab, a terminal)? The extra plugin **Durable Dispatch Autosave** saves each file there by itself before an edit. It is experimental.
 
 ## 3. Stop today, continue tomorrow (medium)
 
@@ -150,6 +157,6 @@ You can also edit the file `Durable-Dispatch/PREFERENCES.md`. Each setting has i
 
 - Claude can miss a rule. The script enforces the most important ones, not all.
 - It is experimental, and not meant for production code. There is no warranty (`NOTICE.md`).
-- It is no backup of your computer. Make your own backup of all that you cannot afford to lose. It saves only files that Claude changes while the plugin is in use.
+- It is no backup of your computer. Make your own backup of all that you cannot afford to lose. An undo brings back only what was saved before a change, while the plugin was in use.
 - It does not see how much of your plan is left.
 - It needs the Claude desktop app on Windows, with the computer on and the folders connected.

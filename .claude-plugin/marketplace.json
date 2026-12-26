@@ -9,6 +9,11 @@
       "name": "durable-dispatch",
       "source": "./plugin",
       "description": "Experimental. Undo for the files that Claude changes, also in a new chat and with no git. Long work continues after a stop: each step is written down, so that a new chat or an hourly check can go on. Each file transfer is checked by its hash."
+    },
+    {
+      "name": "durable-dispatch-autosave",
+      "source": "./autosave",
+      "description": "Experimental extra for Durable Dispatch, only for local sessions of Claude Code (Code tab, terminal). It saves each file by itself before Claude changes it. Normal chats of the Claude app do not need it."
     }
   ]
 }

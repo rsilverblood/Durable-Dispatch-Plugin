@@ -8,9 +8,10 @@ Open an [issue](https://github.com/rsilverblood/Durable-Dispatch-Plugin/issues).
 
 ## What runs
 
-- **One bash script, `ddctl`** (`plugin/skills/durable-dispatch/scripts/ddctl`, about 3,100 lines). Claude calls it, and it ends after each call. It makes no network connection, installs nothing and changes no setting of Windows.
+- **One bash script, `ddctl`** (`plugin/skills/durable-dispatch/scripts/ddctl`, about 3,200 lines). Claude calls it, and it ends after each call. It makes no network connection, installs nothing and changes no setting of Windows.
 - **It runs in the small Linux machine of the Claude app.** That machine reaches only the folders that you add to a chat.
 - **The plugin has no hooks, no connectors and no server.** The other files are texts for Claude and pictures.
+- **The extra plugin `durable-dispatch-autosave` has one hook** (`autosave/hooks/save-before-edit.sh`, about 35 lines). You install it on its own, and only when you want it. Claude Code runs it before each edit, with your rights and outside of the small Linux machine. It reads the name of the file from the data of Claude Code and calls `ddctl keep`. It makes no network connection.
 - **Scheduled tasks** on your Claude account come only with work that you ask for: a long run, or a team of chats.
 
 ## What the script writes and deletes
@@ -18,7 +19,7 @@ Open an [issue](https://github.com/rsilverblood/Durable-Dispatch-Plugin/issues).
 | Place | When |
 |---|---|
 | The folder `Durable-Dispatch` | Each command that keeps a record: steps, settings, restore points, jobs, messages |
-| The folder of your project | Only `apply`, `rollback`, `restore`, `recover --fix` and `undo`, and only the files that the record of that change names |
+| The folder of your project | Only `apply`, `rollback`, `restore`, `recover --fix` and `undo`, and only the files that the record of that change names. For a saved folder, also the new files in it, and only after your yes |
 | Any other place | Never |
 
 - A file that a change or an undo takes out of your project is moved into the records. It is not deleted.
@@ -32,7 +33,7 @@ Open an [issue](https://github.com/rsilverblood/Durable-Dispatch-Plugin/issues).
 - A job with a text that looks like a key or a password (8 patterns).
 - A job that deletes a test file, without your yes for that file.
 - A job for another project folder, and a job whose files changed after it was made.
-- A change of work that another chat holds at that time.
+- A change of work that another chat holds at that time. The hook of the autosave plugin only saves: it does not look who holds a file.
 
 ## What it cannot stop
 

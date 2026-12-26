@@ -2,7 +2,7 @@
 
 Durable Dispatch keeps work on your computer safe when a Claude session stops early. A session can stop at a usage limit, a closed app, or a restart. With this plugin, the next session can see what was done, what is left, and how to continue.
 
-Plugin version 2.2.7, with the helper script ddctl 1.25.2. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
+Plugin version 2.3.0, with the helper script ddctl 1.26.0. The author tested it on one Windows computer with the Claude desktop app, in the Linux shell that the app gives to Claude. It was tested only on Windows: for now, do not expect it to work on macOS, on Linux or on a phone.
 
 > **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
@@ -35,7 +35,7 @@ Plugin version 2.2.7, with the helper script ddctl 1.25.2. The author tested it 
 - **Saves compute (new).** The start of small work with records is one call (`ddctl begin`), where it was four. Claude keeps a sorted list of test runs and benchmarks for each project (`ddctl ran`): when neither the test nor the files changed since the last good run, it does not run again. The skill also tells Claude to put long output into a file, to run the tests of the changed part first and the full suite one time at the end, to change the approach after two equal failures, and to stop when the agreed check passes.
 - **Opens a project for another project only when you say so.** Each project is closed for the chats of other projects. You can give one project a permission for a time (7 days when you name none, 30 at most): `messages` (short messages), `read` (copies of the files that you name), or `propose` (a job that a chat of the project checks and applies). No level lets a chat change another project directly. Each use goes into the log. Say, for example: `The project website may read docs/api.md of the project server for 3 days.` The script checks what goes through it. It cannot stop a chat that opens a folder with another tool. For that, connect only the folders that a chat needs.
 - **Saves work that is only in the cloud.** Some work has no project folder on your computer, for example a long report that Claude builds and sends in the chat. For such work, Claude saves a checkpoint into `Durable-Dispatch/checkpoints` before each long wait.
-- **Stays in its folder.** The plugin writes its own records only inside the folder `Durable-Dispatch` in your home folder. It changes project files only when it applies a job or does short work, at checked paths.
+- **Stays in its folder.** The plugin writes its own records only inside the folder `Durable-Dispatch` in your home folder. Its script changes project files only when it applies a job, takes a change back or repairs one that stopped, and only at checked paths.
 
 ## Undo, `/rewind` and git
 
@@ -46,10 +46,17 @@ The plugin has its own undo, because the two known ways leave a gap. `/rewind` i
 | What | When | Where in `Durable-Dispatch/projects/<project>` | How long |
 |---|---|---|---|
 | The files of a small edit | Before the edit, with one short call | `snapshots` | Until a purge |
+| A whole folder, up to 300 files and 30 MB | Before a command that can change files that Claude cannot name, such as a code generator | `snapshots` | Until a purge |
 | The old files of a job | Before the new files go into your project | In the folder of the job | Until a purge. After 14 days (`archive_after_days`), the job moves into the archive. The undo finds it there too |
 | Your files as they are before an undo | Before each undo | `snapshots` | Until a purge |
 
 A purge deletes only archived jobs and restore points older than 90 days (`auto_purge_days`). By default, Claude asks you first, and only when the records of one project are larger than 1 GB (`size_warn`).
+
+**Look before you undo.** Ask `What would an undo change?`. Claude lists each file that changes, comes back or goes away, and each file that changed again later. Nothing changes before you say so. For a saved folder, Claude always shows you this list first, because other people and programs can change files there too. New files stay, unless you say at this undo that they go away too. Then the undo moves them into the records and deletes nothing.
+
+**When something has no undo.** Claude must tell you before the change: a protected file such as `.env`, a folder that is too large, installed packages, a change outside of the project folder, a sent message or a push. This is a rule for Claude, and Claude can miss a rule. The script says how many names it left out, and names the first 10.
+
+**Autosave (an extra, experimental).** The second plugin of this marketplace, `durable-dispatch-autosave`, saves each file by itself before Claude changes it with an edit tool. It works only in local sessions of Claude Code: the Code tab of the app, a terminal or an editor. Normal chats of the Claude app do not need it, and it does not help there. On Windows, it needs [Git for Windows](https://git-scm.com/downloads/win). Nobody tested it on Windows yet.
 
 **Which one fits**
 
@@ -62,7 +69,7 @@ A purge deletes only archived jobs and restore points older than 90 days (`auto_
 | Finished versions, work with other people, two versions side by side | git |
 | Your disk breaks, or somebody deletes the folder | None of the three. You need your own backup |
 
-**What it cannot do.** It has no branches, no merge and no history of each line. It brings back only files that Claude saved before the change: when Claude forgets that call, there is nothing to bring back. In 12 trials with an earlier version, Claude obeyed 120 of 123 rules. A file with a protected name, such as `.env`, gets no copy. For a small edit, the plugin sees a later change of a file by its time: in the first hour, it does not ask before an undo. It saves the files as they are first, so you can take the undo back.
+**What it cannot do.** It has no branches, no merge and no history of each line. It brings back only files that were saved before the change: when Claude forgets that call, there is nothing to bring back. In 12 trials with an earlier version, Claude obeyed 120 of 123 rules. A file with a protected name, such as `.env`, gets no copy. For a small edit, the plugin sees a later change of a file by its time: in the first hour, it does not ask before an undo. It saves the files as they are first, so you can take the undo back.
 
 The facts about `/rewind` are from the page of Anthropic about [checkpoints](https://code.claude.com/docs/en/checkpointing), read in December 2026. The Claude app changes often, so look there for the newest state.
 
@@ -81,7 +88,7 @@ The facts about `/rewind` are from the page of Anthropic about [checkpoints](htt
 
 The plugin is one skill and two shortcuts, `/ddhelp` and `/ddsetup`. A shortcut loads only when you use it. The reference files of the skill are one level below `SKILL.md`, and `SKILL.md` names each of them. The helper script is `skills/durable-dispatch/scripts/ddctl`.
 
-The plugin has no connectors and no hooks. One part is tested less than the rest: the agent `dd-worker` does one job from its ticket. Claude Code loads it, and so does a chat of the Claude app that has a cloud workspace. Other kinds of chat can ignore it. The rules of the skill and the script do not depend on it.
+The plugin has no connectors and no hooks (only the extra plugin for autosave has one hook). One part is tested less than the rest: the agent `dd-worker` does one job from its ticket. Claude Code loads it, and so does a chat of the Claude app that has a cloud workspace. Other kinds of chat can ignore it. The rules of the skill and the script do not depend on it.
 
 ## Setup
 
@@ -100,6 +107,8 @@ You work as usual. These phrases have a fixed meaning:
 | You say | Claude does |
 |---|---|
 | `undo the last change` | Puts back the files of the last small edit or finished job |
+| `what would an undo change?` | Lists what the undo would do to each file. It changes nothing |
+| `save the folder first, then run ...` | Saves a whole folder before a command that can change many files |
 | `resume the handoff` | Continues the jobs of a project that wait: work that another chat prepared or started |
 | `resume the prompt` | Continues a task that stopped before it finished: the work of one of your requests |
 | `what was in progress?` | Reports open work and changes nothing |
@@ -202,11 +211,12 @@ The test suite is not part of the plugin, because many of its broken copies do h
 
 ```
 cd <the source repository>
-bash tests/simulate.sh all          # 2126 checks, in a new temporary folder that is removed at the end
+bash tests/simulate.sh all          # 2212 checks, in a new temporary folder that is removed at the end
 bash tests/probe.sh plugin/skills/durable-dispatch/scripts/ddctl   # 36 probes for old bugs: each must print "no"
-bash tests/mutate.sh all            # 2148 broken copies of ddctl. Run it as root, in a disposable workspace only
+bash tests/mutate.sh all            # 2234 broken copies of ddctl. Run it as root, in a disposable workspace only
 bash tests/coverage.sh              # for each check: is it proven able to fail, and by which standard
-bash tests/fuzz.sh all              # what ddctl does with about 6,900 damaged settings and records, about 1 hour
+bash tests/fuzz.sh all              # what ddctl does with about 7,100 damaged settings and records, about 1 hour
+bash tests/hooktest.sh              # the hook of the extra plugin, with the data that Claude Code sends
 bash tests/selfcheck.sh             # the plugin agrees with itself: skills, README and ddctl
 bash tests/bench.sh 15              # benchmark: commands, their parts, and scaling, each with a 95% margin of error
 bash tests/bench.sh --ab OLD_DDCTL  # compare two versions, run in turn, so that the machine's drift cancels out
@@ -240,7 +250,7 @@ The numbers of the Windows computer are medians of 11 calls, those of the cloud 
 
 **The pin file.** Each project has an empty file `jobs/.pin` in its records. A command that reads the jobs holds this file open until it ends. In a connected folder of the Claude app, each file call under `jobs/` is then about 2 times faster. On one Windows computer with 27 jobs in one of 3 projects, `state` went from 697 to 363 ms, `index` of one project from 661 to 348 ms, `index` of all projects from 921 to 549 ms, and `usage` from 4427 to 2713 ms (median of 5 calls, 3 for `usage`, the two scripts in one folder). An open folder gives no such gain. Small commands such as `timer` do not open the file, because they get no gain. The benchmark in Claude's cloud workspace cannot show this gain: only a timing on your computer can.
 
-**How far the proof goes.** `coverage.sh` measures it. The phases of the suite have 2124 checks. For each of them, a broken copy names that check and makes it fail: this is the strict proof. A check that the suite runs more than one time counts each time, so the number of broken copies can be lower than the number of checks. No check has only the weak proof (a check with the weak proof fails when the script does nothing at all, which does not show that it measures what its name says). No check is without a proof. Each new check gets the strict proof. The count of `simulate.sh all` is 2 higher than the count of the phases: the 2 checks of the random runs are not in this proof.
+**How far the proof goes.** `coverage.sh` measures it. The phases of the suite have 2210 checks. For each of them, a broken copy names that check and makes it fail: this is the strict proof. A check that the suite runs more than one time counts each time, so the number of broken copies can be lower than the number of checks. No check has only the weak proof (a check with the weak proof fails when the script does nothing at all, which does not show that it measures what its name says). No check is without a proof. Each new check gets the strict proof. The count of `simulate.sh all` is 2 higher than the count of the phases: the 2 checks of the random runs are not in this proof.
 
 **Safety.** Many broken copies are built to do real harm, for example to delete a folder through a link, or to run text as a command. Two walls keep that harm inside the test:
 
@@ -255,4 +265,4 @@ Author: rsilverblood. Copyright (C) 2026 rsilverblood. The plugin is free softwa
 
 ## Credits
 
-Three ideas come from public skills: the check for secrets and the age of open work (softaworks, session-handoff), and the rule for a next step that can start cold (makieali, handoff). A note in the script names a fourth idea for a later version (ourines, worktree-task).
+Three ideas come from public skills: the check for secrets and the age of open work (softaworks, session-handoff), and the rule for a next step that can start cold (makieali, handoff). A note in the script names a fourth idea for a later version (ourines, worktree-task). The list of files before an undo, the save of a whole folder and the save before each edit are ideas from the plugin checkpoint (Manavarya09). The rule that a hook must say when it fails, and the token limit for the large test, are ideas from agent-comm (keshrath). In each case, the code is our own.

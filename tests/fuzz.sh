@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fuzz.sh [settings|set|files|chats|all] [PART/PARTS]: what happens when someone damages the settings file or a record by hand, by mistake or on purpose?
+# fuzz.sh [settings|set|files|chats|undo|all] [PART/PARTS]: what happens when someone damages the settings file or a record by hand, by mistake or on purpose?
 # It writes strange values into a stand-in world in a new temporary folder and runs ddctl on them. No value may make ddctl
 #   crash (an exit code that ddctl does not have, or an error line of bash, awk or sed), hang (10 s), run text from a file as a command,
 #   change a file outside its folder, or be less careful than its default.
@@ -87,4 +87,19 @@ if [ "$MODE" = chats ] || [ "$MODE" = all ]; then
     run "scope ${v:0:30}" ticket shop "$n-s" --goal g --scope "$v" --done d --issuer linked-m --est 20; if [ "$RC" = 0 ]; then run "scope ${v:0:30}" team shop wait --seconds 1 --holder linked-w; case "$OUT" in *20261118-1103-j3*) ;; *) say "scope ${v:0:30}: the healthy job j3 is hidden";; esac; run "scope ${v:0:30}" claim shop "$n-s" linked-w 30; fi
     greedy "holder ${v:0:30}" "linked-w.${v}"; run "holder ${v:0:30}" team shop join --holder "$v"; run "holder ${v:0:30}" claim shop 20261118-1103-j3 "$v" 30; done
   [ "$(cat "$W/home/IMPORTANT.txt")" = keep ] || say "chats: A FILE OUTSIDE THE PROJECT CHANGED"; echo "CHATS: done"; fi
+# undo (2.3.0): damaged records of a saved folder (SCOPE, LEFT), of the point of a request (AUTO) and of the undo, and strange names for the new options
+if [ "$MODE" = undo ] || [ "$MODE" = all ]; then
+  DMG=(empty half garbage nul longline bignumber negative letters command paths twice nolf crlf); P="$R/projects/shop"
+  ubuild(){ world; mkdir -p "$S/docs"; echo KEY > "$S/.env"; ln -s b.txt "$S/link"; DD_NOW=1795000000 d keep "$S" --all src --note "a generator" >/dev/null 2>&1; echo one-b > "$S/src/a.txt"; echo new > "$S/src/new.txt"; DD_NOW=1795000050 d keep "$S" b.txt --for r1 >/dev/null 2>&1; echo two-b > "$S/b.txt"; echo mine > "$S/docs/own.txt"; echo mine > "$S/own.txt"; touch -d @1795000060 "$S/src/a.txt" "$S/src/new.txt" "$S/b.txt"; }
+  ubuild; cp -a "$W/home" "$W/ubase"; uback(){ clear_home; cp -a "$W/ubase" "$W/home"; }
+  if ! declare -F hurt >/dev/null; then hurt(){ local f="$1" t="$W/part"; case "$2" in empty) : > "$f";; half) head -c $(( $(wc -c < "$f") / 2 )) "$f" > "$t"; cat "$t" > "$f";; garbage) head -c 600 /dev/urandom > "$f";; nul) sed -i 's/ /\x00/' "$f";; longline) head -c 100000 /dev/zero | tr '\0' 'A' >> "$f";; bignumber) sed -i 's/[0-9][0-9]*/99999999999999999999/g' "$f";; negative) sed -i 's/[0-9][0-9]*/-5/g' "$f";; letters) sed -i 's/[0-9][0-9]*/NaN/g' "$f";;
+      command) sed -i 's/[0-9][0-9]*/a[$(touch${IFS}HIT)]/g' "$f"; printf '$(touch HIT)\n`touch HIT`\n' >> "$f";; paths) sed -i 's#src#../..#g; s#b.txt#../../IMPORTANT.txt#g' "$f";; twice) cat "$f" > "$t"; cat "$t" >> "$f";; nolf) printf '%s' "$(cat "$f")" > "$t"; cat "$t" > "$f";; crlf) sed -i 's/$/\r/' "$f";; esac 2>/dev/null; }; fi
+  safe(){ [ "$(cat "$W/home/IMPORTANT.txt")" = keep ] || say "$1: A FILE OUTSIDE THE PROJECT CHANGED"; [ "$(cat "$S/docs/own.txt" "$S/own.txt" "$S/.env" 2>/dev/null | tr '\n' ' ')" = "mine mine KEY " ] || say "$1: THE UNDO TOOK A FILE OF THE USER"; [ "$(find "$W/home" -maxdepth 1 | wc -l)" = 4 ] || say "$1: a new file beside the Durable-Dispatch folder"; }
+  (cd "$P" && find snapshots AUTO -type f | sort; echo UNDO.log; echo LOG.md; echo PROJECT.md) > "$W/ulist"
+  while IFS= read -r f; do for g in "${DMG[@]}"; do mine || continue; record "damaged record of the undo: $f $g" || continue; uback; c="undo, $f, $g"; [ "$f" != UNDO.log ] || printf '1795000060 undo 1795000050-1 1795000060-2\n' > "$P/UNDO.log"; hurt "$P/$f" "$g"; h="$(cat "$S/src/a.txt" "$S/b.txt" "$S/src/new.txt" | sha256sum)"
+      run "$c" undo "$S" --list; run "$c" undo "$S" --show; run "$c" undo "$S" --show --new; [ "$(cat "$S/src/a.txt" "$S/b.txt" "$S/src/new.txt" | sha256sum)" = "$h" ] || say "$c: --show CHANGED A FILE"
+      run "$c" keep "$S" b.txt src/a.txt --for r1; run "$c" undo "$S" --force; safe "$c"; run "$c" undo "$S" --force --new; safe "$c"; run "$c" undo "$S" --force --new; safe "$c"; run "$c" keep "$S" --all src; run "$c" index shop; done; done < "$W/ulist"
+  for v in "${VALUES[@]}"; do mine || continue; record "a name for the undo options: ${v:0:60}" || continue; uback; c="undo, value ${v:0:30}"; run "$c" keep "$S" --all "$v"; run "$c" keep "$S" b.txt --for "$v"; run "$c" keep "$S" "$v" --for r2; run "$c" undo "$S" "$v" --show; run "$c" undo "$S" "$v" --force --new; safe "$c"
+    for f in "$P"/snapshots/*/SCOPE; do printf '%s\n' "$v" > "$f"; done; run "$c, SCOPE" undo "$S" --show; run "$c, SCOPE" undo "$S" --force; run "$c, SCOPE" undo "$S" --force --new; [ "$v" = . ] || safe "$c, SCOPE"; done
+  echo "UNDO: done"; fi
 echo "FUZZ RESULT: $N commands in $(wc -l < "$CASES" | tr -d ' ') cases, $BAD problems"; [ "$BAD" = 0 ]

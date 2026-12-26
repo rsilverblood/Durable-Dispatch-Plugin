@@ -44,7 +44,7 @@ Only a call shows the role: run `ls $HOME/mnt` once, and retry once when it fail
 
 ## Safety rules
 
-- **Confinement.** This skill's own file work stays inside the Durable-Dispatch folder. ddctl changes project files only in `apply`, `rollback`, `restore` and `undo`, at checked paths, and refuses protected names such as `.env` and text that looks like a key. Run no `rm`, `mv`, `chmod` or redirect by hand outside that folder for housekeeping.
+- **Confinement.** This skill's own file work stays inside the Durable-Dispatch folder. ddctl changes project files only in `apply`, `rollback`, `restore`, `recover --fix` and `undo`, at checked paths, and refuses protected names such as `.env` and text that looks like a key. Run no `rm`, `mv`, `chmod` or redirect by hand outside that folder for housekeeping.
 - **Deletes.** A file that a job removes is moved into the job folder, so a rollback can bring it back. When ddctl stops with "move failed" or "delete blocked", request delete permission once for the folder that the message names, then run the same command again.
 - **One file never has two editors.** One chat can work on many files, also with several agents. But two chats or agents never change the same file at the same time. `FILE_BUSY` (exit 4): take other work, or wait.
 - **Connectors.** You may create new documents. Ask once per task, with the list, before you change an existing one. Log each edit with `ddctl log`.
@@ -66,7 +66,7 @@ These rules hold for every agent:
 ## Files for a later step
 
 Read each one only when its line applies, and only one time: it stays in the chat to its end, and nothing can unload it. A part with much reading can go to a helper.
-- `references/saving.md`: before a test, a build, a benchmark or a wait. `references/tests.md`: before you write, change or remove a test.
+- `references/undo.md`: before a shell command that can change files that you cannot name, and when something has no undo. `references/saving.md`: before a test, a build, a benchmark or a wait. `references/tests.md`: before you write, change or remove a test.
 - `references/decisions.md`: before you show the user a choice in the project.
 - `references/limits.md`: before a wait or a command of more than 1 minute in a cloud workspace, and at `LAST_STEP` or `WRAP_UP`.
 - `references/transfer.md`: before a file goes from the cloud workspace to the computer, when the computer does not answer, or for work with no project folder.

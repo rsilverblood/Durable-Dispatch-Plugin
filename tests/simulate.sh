@@ -3431,9 +3431,97 @@ PY
   for x in "../../x" "ABCDEF" "12345" "" "zzzzzz"; do pa inbox "$x" >/dev/null; eq "the code '$x' is refused" "$?" 2; done; for x in 0 31 -1 x 1e3; do pa open --asked y --days "$x" >/dev/null; eq "a connection of '$x' days is refused" "$?" 2; done
   unset DD_NOW; eq "nothing outside the root and project changed in phase 25" "$(rm -rf "$HOMEX/code/web" "$HOMEX/code/shop"; outside_hash)" "$OUT0"
 }
+phase26(){
+  echo "PHASE 26: whole folders, a look before the undo, and one point for each request (ddctl 1.26.0)"
+  local A=20261124-1000-a out pd n s t P f
+  ed(){ printf '%s\n' "$2" > "$P/$1"; touch -d "@$3" "$P/$1"; }     # ed FILE TEXT EPOCH: an edit at that time
+  k(){ DD_NOW="$1" c keep "$P" "${@:2}" 2>&1; }                       # k EPOCH ...
+  u(){ c undo "$P" "$@" 2>&1; }
+  th(){ dir_hash "$P"; }; pts(){ ls "$pd/snapshots" 2>/dev/null | wc -l | tr -d ' '; }
+  world(){ reset_world; P="$HOMEX/code/site"; pd="$ROOT/projects/site"; export DD_NOW=$((T0+5000)); mkdir -p "$P/src/deep" "$P/pics" "$P/node_modules/x" "$P/.git"
+    printf 'a\nb\nc\n' > "$P/src/a.txt"; printf 'one\n' > "$P/src/deep/it's a b.txt"; printf '\303\244\n' > "$P/pics/$(printf 'b\303\244r').txt"; printf '#!/bin/sh\n' > "$P/run.sh"; chmod 755 "$P/run.sh"
+    printf 'home\n' > "$P/index.html"; echo KEY > "$P/.env"; echo p > "$P/node_modules/x/i.js"; echo g > "$P/.git/HEAD"; ln -s index.html "$P/link.html"; }
+  echo " part 1: keep --all"
+  sec
+  world; t="$(th)"; out="$(k $((T0+100)) --all --note "run the generator")"; s="$(printf '%s\n' "$out" | sed -n 's/^KEPT \([^ ]*\) .*/\1/p')"
+  eq "keep --all copies each file of the project" "$(cd "$pd/snapshots/$s/files" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do cmp -s "$f" "$P/$f" && printf '%s|' "${f#./}"; done)" "$(printf 'index.html|pics/b\303\244r.txt|run.sh|src/a.txt|src/deep/it'"'"'s a b.txt|')"
+  has "it counts the files and names the project" "$out" "files=5 project=site"; eq "it changes no file of the project" "$(th)" "$t"
+  has "it says which names have no undo, and that the user must know" "$out" "NOT_KEPT 4 names, so an undo cannot bring them back. Tell the user: "
+  eq "each of these names is in that line" "$(printf '%s\n' "$out" | sed -n 's/^NOT_KEPT.*user: //p' | sed 's/, /\n/g' | LC_ALL=C sort | tr '\n' ' ')" ".env .git/ link.html node_modules/ "
+  check "the copy keeps the right to run a file" test -x "$pd/snapshots/$s/files/run.sh"; has "the list of changes names it" "$(u --list)" "keep files=5 the whole folder: run the generator"
+  out="$(k $((T0+200)) --all src "$P/pics/" --note x)"; has "keep --all takes the names of folders" "$out" "files=3 project=site"; has "the list names these folders" "$(u --list)" "keep files=3 folders src pics: x"
+  n="$(pts)"; out="$(k $((T0+300)) --all ../..)"; eq "a folder outside the project is refused" "$? $(pts) $(printf '%s' "$out" | grep -c 'unsafe path')" "2 $n 1"
+  out="$(k $((T0+300)) --all src nothere)"; eq "a folder that is not there is refused" "$? $(pts) $(printf '%s' "$out" | grep -c 'nothere is not there')" "2 $n 1"
+  mkdir "$P/empty"; out="$(k $((T0+300)) --all empty)"; eq "a folder with no file is refused" "$? $(pts) $(printf '%s' "$out" | grep -c 'no file to save')" "2 $n 1"
+  out="$(k $((T0+300)) --all --for abc)"; eq "--all and --for do not go together" "$? $(pts)" "2 $n"
+  echo " part 2: the limits of keep --all"
+  sec
+  world; mkdir "$P/many"; for n in $(seq 295); do echo "$n" > "$P/many/$n.txt"; done; has "300 files are not too many" "$(k $((T0+100)) --all)" "files=300 project=site"; n="$(pts)"
+  echo x > "$P/many/x.txt"; out="$(k $((T0+200)) --all)"; eq "301 files are too many, and nothing is saved" "$? $(pts)" "2 $n"; has "the message says what to do" "$out" "tell the user before the command that it has no undo"; has "it gives the limits" "$out" "TOO_LARGE: . has more than 300 files, and keep --all takes at most 300 files and 30 MB"
+  has "a smaller folder of the same project goes" "$(k $((T0+300)) --all src)" "files=2 project=site"
+  world; head -c 31400000 /dev/zero > "$P/big.bin"; has "30 MB are not too much" "$(k $((T0+100)) --all)" "files=6 project=site"; n="$(pts)"; head -c 31457280 /dev/zero > "$P/big.bin"; out="$(k $((T0+200)) --all)"; eq "more than 30 MB are too much, and nothing is saved" "$? $(pts) $(printf '%s' "$out" | grep -c 'TOO_LARGE: . has 30.0 MB')" "2 $n 1"
+  echo " part 3: a file that another chat has, a file that changes during the save"
+  sec
+  world; c init site "$P" >/dev/null; c ticket site "$A" --goal g --scope "src/a.txt" --done d --issuer m >/dev/null; DD_NOW=$((T0+4990)) c claim site "$A" linked-9 60 >/dev/null; out="$(k $((T0+5000)) --all)"; eq "keep --all stops when another chat has one of the files (exit 4)" "$? $(pts) $(printf '%s' "$out" | grep -c 'FILE_BUSY src/a.txt')" "4 0 1"
+  world; mkdir -p "$SIM/bin26"; printf '#!/bin/sh\n%s "$@"; r=$?; echo late >> "%s"; exit $r\n' "$(command -v cp)" "$P/index.html" > "$SIM/bin26/cp"; chmod 755 "$SIM/bin26/cp"; out="$(PATH="$SIM/bin26:$PATH" k $((T0+100)) --all)"
+  eq "a file that changes during the save stops it" "$? $(printf '%s' "$out" | grep -c 'a copy is not the same as its file')" "2 1"; eq "and nothing counts as saved" "$(u --list)" ""
+  echo " part 4: the undo of a whole folder"
+  sec
+  world; t="$(th)"; k $((T0+100)) --all --note "run the generator" >/dev/null; ed src/a.txt "made new" $((T0+110)); rm -r "$P/src/deep"; ed new.txt "from the command" $((T0+110)); mkdir "$P/out"; ed "out/two, three.txt" "from the command too" $((T0+110)); ed node_modules/x/new.js "pack" $((T0+110)); ed .env.local "KEY2" $((T0+110)); n="$(th)"; s="$(pts)"
+  out="$(u)"; eq "undo of a whole folder asks first (exit 5), and changes nothing" "$? $(th) $(pts)" "5 $n $s"; has "it says that the user must see the list" "$out" "FOLDER_POINT: this point has whole folders"
+  eq "the list has each file that changes" "$(printf '%s\n' "$out" | grep -E '^(CHANGES|COMES_BACK|GOES_AWAY|SAME|NEW_FILES)' | LC_ALL=C sort)" "$(printf '%s\n' "CHANGES src/a.txt: 1 lines go, 3 lines come back" "COMES_BACK src/deep/it's a b.txt" "NEW_FILES 2, made since then. The undo leaves them, and with --new it moves them away: new.txt, out/two, three.txt" "SAME 3 files are already as they were")"
+  out="$(u --force)"; eq "after the yes, changed and deleted files come back" "$(cat "$P/src/a.txt" "$P/src/deep/it's a b.txt" | tr '\n' '|')" "a|b|c|one|"; has "undo names the new files that stay" "$out" "NEW_FILES 2, made since then, and they stay: new.txt, out/two, three.txt"; check "and they are there" test -f "$P/new.txt" -a -f "$P/out/two, three.txt"
+  has "undo counts only the files that it changed" "$out" "files=2 project=site"; s="$(sed -n '$s/.* //p' "$pd/UNDO.log")"; eq "it saves only these files before" "$(grep -c . "$pd/snapshots/$s/SNAPSHOT.txt")" 2; u "$s" >/dev/null; eq "this undo can be taken back" "$(th)" "$n"
+  u --force --new >/dev/null; rm -rf "$P/out" "$P/node_modules/x/new.js"; eq "with --new, a protected new file stays" "$(cat "$P/.env.local")" "KEY2"; rm "$P/.env.local"; eq "with --new, the folder is as it was before the command" "$(th)" "$t"
+  eq "a copy of each new file is in the records" "$(s="$(sed -n '$s/.* //p' "$pd/UNDO.log")"; cd "$pd/snapshots/$s/removed" && find . -type f | LC_ALL=C sort | tr '\n' '|')" "./new.txt|./out/two, three.txt|"; s="$(sed -n '$s/.* //p' "$pd/UNDO.log")"; u "$s" >/dev/null; eq "an undo with --new can be taken back" "$(cat "$P/new.txt" "$P/src/a.txt" | tr '\n' '|')" "from the command|made new|"
+  echo " part 5: the undo of a whole folder, special cases"
+  sec
+  world; k $((T0+50)) index.html >/dev/null; ed index.html "older edit" $((T0+60)); k $((T0+100)) --all >/dev/null; out="$(u)"; eq "a folder point with no change after it is passed over" "$? $(cat "$P/index.html")" "0 home"
+  world; k $((T0+50)) index.html >/dev/null; ed index.html "older edit" $((T0+60)); k $((T0+100)) --all >/dev/null; ed new.txt n $((T0+110)); out="$(u)"; eq "new files alone are a reason to ask" "$? $(printf '%s' "$out" | grep -c '^NEW_FILES 1')" "5 1"; out="$(u --force)"; has "the user can leave them" "$out" "NOTHING_CHANGED"; u >/dev/null; eq "then the next undo goes one change further back" "$(cat "$P/index.html" "$P/new.txt" | tr '\n' '|')" "home|n|"
+  world; k $((T0+100)) index.html >/dev/null; ed index.html "e" $((T0+110)); out="$(u --new)"; eq "--new is refused for the undo of single files" "$? $(cat "$P/index.html")" "2 e"
+  world; k $((T0+100)) --all src index.html >/dev/null; ed other.txt "not in these folders" $((T0+110)); ed src/n.txt n $((T0+110)); ed src/a.txt "changed" $((T0+110)); has "a new file outside of the saved folders is not in the list" "$(u --show)" "with --new it moves them away: src/n.txt"
+  world; k $((T0+100)) --all >/dev/null; rm "$P/link.html"; echo "a file now" > "$P/link.html"; ed src/a.txt "x" $((T0+110)); out="$(u --show)"; lacks "a name that keep left out is not a new file" "$out" "NEW_FILES"
+  eq "the list says which names the save left out" "$(printf '%s\n' "$out" | sed -n 's/^NOT_KEPT 4 names: .*change them: //p' | sed 's/, /\n/g' | LC_ALL=C sort | tr '\n' ' ')" ".env .git/ link.html node_modules/ "
+  world; k $((T0+100)) --all src >/dev/null; ed src/a.txt "x" $((T0+110)); mkdir "$P/src/lots"; (cd "$P/src/lots" && seq 3000 | xargs touch); out="$(u --force --new)"; eq "with more than 3000 files, --new changes nothing" "$? $(cat "$P/src/a.txt") $(ls "$P/src/lots" | wc -l | tr -d ' ')" "2 x 3000"; has "and the list says that it is not complete" "$(u --show)" "NOT_COMPLETE: more than 3000 files"
+  world; k $((T0+100)) --all src >/dev/null; ed src/a.txt "x" $((T0+110)); for f in "$pd"/snapshots/*/files/src/a.txt; do echo damaged > "$f"; done; out="$(u --force)"; eq "a damaged copy stops the undo of a folder" "$? $(cat "$P/src/a.txt")" "2 x"
+  world; k $((T0+100)) --all src >/dev/null; ed src/a.txt "x" $((T0+110)); for f in "$pd"/snapshots/*/SCOPE; do : > "$f"; done; out="$(u --force --new)"; eq "a record with no folder name stops the undo" "$? $(cat "$P/src/a.txt")" "2 x"
+  world; k $((T0+100)) index.html >/dev/null; ed index.html "x" $((T0+110)); for f in "$pd"/snapshots/*/SNAPSHOT.txt; do printf 'A%.0s' {1..6000} >> "$f"; done; out="$(u --show)"; eq "a record with a line that is far too long stops the undo" "$? $(printf '%s' "$out" | grep -c 'a line is too long')" "2 1"
+  echo " part 6: a look before the undo"
+  sec
+  world; k $((T0+100)) src/a.txt index.html made.txt "src/deep/it's a b.txt" run.sh --note "a new title" >/dev/null; printf 'a\nx\ny\nc\n' > "$P/src/a.txt"; touch -d "@$((T0+110))" "$P/src/a.txt"; ed made.txt "made" $((T0+110)); rm "$P/src/deep/it's a b.txt"; ed index.html "the user, later" $((T0+4500)); n="$(th)"; t="$(dir_hash "$ROOT")"
+  out="$(u --show)"; eq "--show ends with exit code 0" "$?" 0; eq "it changes no file and no record" "$(th) $(dir_hash "$ROOT")" "$n $t"
+  has "it says that nothing was changed" "$out" "Nothing was changed. This is what the undo would do"; has "it names the change" "$out" "project=site a new title"; has "it counts the lines of a changed file" "$out" "CHANGES src/a.txt: 2 lines go, 1 lines come back"; has "it names a file that comes back" "$out" "COMES_BACK src/deep/it's a b.txt"
+  has "it names a file that goes away" "$out" "GOES_AWAY made.txt: it did not exist before"; has "it counts the files that are the same" "$out" "SAME 1 files are already as they were"; has "it names a file that changed again later" "$out" "LATER_EDIT index.html: changed again after this change"
+  printf '\000\001\002' > "$P/run.sh"; touch -d "@$((T0+110))" "$P/run.sh"; has "a file that is no text gets its sizes" "$(u --show)" "CHANGES run.sh: 3 bytes now, 10 bytes after the undo"
+  for f in "$pd"/snapshots/*/files/src/a.txt; do echo damaged > "$f"; done; has "a damaged copy is in the list" "$(u --show)" "DAMAGED src/a.txt: its saved copy is missing or damaged"
+  world; k $((T0+100)) index.html >/dev/null; ed index.html e1 $((T0+110)); k $((T0+200)) src/a.txt >/dev/null; ed src/a.txt e2 $((T0+210)); s="$(u --list | cut -d' ' -f2 | tail -n 1)"; out="$(u "$s" --show)"; eq "--show takes the name of a change" "$(printf '%s\n' "$out" | grep -c '^CHANGES index.html') $(printf '%s\n' "$out" | grep -c 'src/a.txt')" "1 0"
+  c task site start desktop-other 30 "work" >/dev/null; out="$(u --show --holder desktop-me)"; eq "--show works while another session holds the task" "$? $(printf '%s\n' "$out" | grep -c '^CHANGES src/a.txt')" "0 1"
+  sed -i 's/^linked_apply: .*/linked_apply: never/' "$ROOT/PREFERENCES.md"; out="$(u --show --holder linked-x)"; eq "--show works for a session that only proposes" "$?" 0
+  world; mkdir "$P/m"; for n in $(seq 60); do echo "$n" > "$P/m/$n"; done; k $((T0+100)) --all m >/dev/null; for n in $(seq 60); do ed "m/$n" x $((T0+110)); done; out="$(u --show)"; eq "a long list stops at 50 files, and says so" "$(printf '%s\n' "$out" | grep -c '^CHANGES') $(printf '%s\n' "$out" | grep -c '^MORE 10 files')" "50 1"
+  reset_world; P="$PROJ"; export DD_NOW=$((T0+100)); job5 "$A" "MODIFY src/parser.py v2" "NEW src/extra.py made" "DELETE docs/logo.bin"; c apply app "$A" "$PROJ" --holder d >/dev/null; c finish app "$A" 0 APPLIED "ok" --holder d >/dev/null; out="$(u --show)"; eq "--show knows finished jobs" "$(printf '%s\n' "$out" | grep -c -E '^(CHANGES src/parser.py|GOES_AWAY src/extra.py|COMES_BACK docs/logo.bin)')" 3
+  echo " part 7: a save with no change after it"
+  sec
+  world; k $((T0+100)) index.html >/dev/null; ed index.html "v2" $((T0+110)); k $((T0+200)) index.html src/a.txt >/dev/null; u >/dev/null; eq "a save with no change after it is passed over" "$(cat "$P/index.html")" "home"; out="$(u)"; eq "the next undo does not bring the newer text again" "$? $(cat "$P/index.html")" "2 home"
+  world; k $((T0+100)) index.html >/dev/null; ed index.html "v2" $((T0+110)); k $((T0+200)) index.html >/dev/null; ed index.html "v3" $((T0+210)); u >/dev/null; ed index.html "by hand" $((T0+220)); u >/dev/null; eq "an undone change does not come up again after an edit by hand" "$(cat "$P/index.html")" "home"
+  world; k $((T0+100)) index.html >/dev/null; k $((T0+200)) src/a.txt >/dev/null; out="$(u)"; eq "saves with no change at all are no change to undo" "$? $(printf '%s' "$out" | grep -c 'no change left to undo')" "2 1"; ed src/a.txt "later" $((T0+210)); u >/dev/null; eq "and they count when a change comes later" "$(sed -n 1p "$P/src/a.txt")" "a"
+  echo " part 8: one point for each request (the autosave plugin)"
+  sec
+  world; R1=the-first-request; out="$(k $((T0+100)) index.html --for $R1)"; has "the first edit of a request makes a point" "$out" "new=1 project=site"; ed index.html "edit 1" $((T0+101)); out="$(k $((T0+110)) index.html --for $R1)"; has "a second edit of the same file saves nothing more" "$out" "new=0 project=site"; ed index.html "edit 2" $((T0+111))
+  k $((T0+120)) src/a.txt new.txt --for $R1 >/dev/null; ed src/a.txt "edit 3" $((T0+121)); ed new.txt "made" $((T0+121)); eq "all edits of one request are one change" "$(u --list | wc -l | tr -d ' ') $(u --list | grep -c 'files=3 saved before each edit')" "1 1"
+  k $((T0+200)) index.html --for next-request >/dev/null; ed index.html "of the next request" $((T0+201)); eq "the next request is a change of its own" "$(u --list | wc -l | tr -d ' ')" 2
+  u >/dev/null; eq "an undo takes back the last request only" "$(cat "$P/index.html" "$P/src/a.txt" | tr '\n' '|')" "edit 2|edit 3|"; u >/dev/null; eq "the next undo takes back all edits of the request before it" "$(cat "$P/index.html" "$P/src/a.txt" | tr '\n' '|') $(test -e "$P/new.txt" && echo there || echo gone)" "home|a|b|c| gone"
+  k $((T0+300)) index.html --for $R1 >/dev/null; ed index.html "again" $((T0+301)); u >/dev/null; eq "an edit after an undo in the same request has an undo too" "$(cat "$P/index.html")" "home"
+  world; for n in 1 2 3 4 5 6 7 8; do echo "$n" > "$P/f$n"; done; for n in 1 2 3 4 5 6 7 8; do k $((T0+100)) "f$n" --for same >/dev/null & done; wait; eq "eight saves at the same moment make one point with eight files" "$(u --list | grep -c files=8) $(u --list | wc -l | tr -d ' ')" "1 1"
+  for n in 1 2 3 4 5 6 7 8; do ed "f$n" x $((T0+110)); done; u >/dev/null; eq "and all eight come back" "$(cat "$P"/f[1-8] | tr -d '\n')" 12345678
+  out="$(k $((T0+200)) .env --for r9)"; has "a protected file is named, and it gets no copy" "$out" "NOT_KEPT .env: a protected name"; has "the line says that the user must know" "$out" "so an undo cannot bring it back. Tell the user"
+  echo 'bad ../../x' >> "$pd/AUTO"; out="$(k $((T0+300)) index.html --for bad)"; eq "a damaged line of a request is refused" "$? $(printf '%s' "$out" | grep -c 'is damaged')" "2 1"; out="$(k $((T0+300)) index.html --for ../x)"; eq "an id with other characters is refused" "$?" 2
+  world; c init site "$P" >/dev/null; printf 'half a li' > "$pd/AUTO"; has "a list of requests that a stop cut off does no harm" "$(k $((T0+100)) index.html --for r1)" "new=1 project=site"
+  world; c init site "$P" >/dev/null; for n in $(seq 99); do mkdir "$pd/snapshots/$((T0-n))-1"; done; has "at the 100th point, the hook hears of the size" "$(k $((T0+100)) index.html --for r1)" "MANY_POINTS 100: run ddctl index site"; k $((T0+200)) --all src >/dev/null
+  unset DD_NOW; eq "nothing outside the root and project changed in phase 26" "$(rm -rf "$HOMEX/code/site"; outside_hash)" "$OUT0"
+}
 case "${1:-all}" in
-  phase1) phase1;; phase2) phase2;; phase3) phase3;; phase4) phase4;; phase5) phase5;; phase6) phase6;; phase7) phase7;; phase8) phase8;; phase9) phase9;; phase10) phase10;; phase11) phase11;; phase12) phase12;; phase13) phase13;; phase14) phase14;; phase15) phase15;; phase16) phase16;; phase17) phase17;; phase18) phase18;; phase19) phase19;; phase20) phase20;; phase21) phase21;; phase22) phase22;; phase23) phase23;; phase24) phase24;; phase25) phase25;; random) random_sim "${2:-100}";; random-bridge) random_bridge "${2:-50}";;
-  all) phase1; phase2; phase3; phase4; phase5; phase6; phase7; phase8; phase9; phase10; phase11; phase12; phase13; phase14; phase15; phase16; phase17; phase18; phase19; phase20; phase21; phase22; phase23; phase24; phase25; random_sim "${2:-100}"; random_bridge "${2:-50}";;
+  phase1) phase1;; phase2) phase2;; phase3) phase3;; phase4) phase4;; phase5) phase5;; phase6) phase6;; phase7) phase7;; phase8) phase8;; phase9) phase9;; phase10) phase10;; phase11) phase11;; phase12) phase12;; phase13) phase13;; phase14) phase14;; phase15) phase15;; phase16) phase16;; phase17) phase17;; phase18) phase18;; phase19) phase19;; phase20) phase20;; phase21) phase21;; phase22) phase22;; phase23) phase23;; phase24) phase24;; phase25) phase25;; phase26) phase26;; random) random_sim "${2:-100}";; random-bridge) random_bridge "${2:-50}";;
+  all) phase1; phase2; phase3; phase4; phase5; phase6; phase7; phase8; phase9; phase10; phase11; phase12; phase13; phase14; phase15; phase16; phase17; phase18; phase19; phase20; phase21; phase22; phase23; phase24; phase25; phase26; random_sim "${2:-100}"; random_bridge "${2:-50}";;
 esac
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

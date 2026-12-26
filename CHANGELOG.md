@@ -2,6 +2,17 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.3.0 (2026-12-26, ddctl 1.26.0): look before an undo, save a whole folder, autosave as an extra
+
+- **`What would an undo change?`** (`ddctl undo --show`): lists each file that changes, comes back or goes away, with the number of lines, and each file that changed again later. It changes nothing.
+- **Save a whole folder** (`ddctl keep --all`): for a command that can change files that Claude cannot name, such as a code generator. At most 300 files and 30 MB. Before an undo of such a save, Claude always shows the list and asks. New files stay, until you say that they go away too.
+- **Claude says it when something has no undo**, before the change: a protected file, a folder that is too large, installed packages, a change outside of the project. New file for Claude: `references/undo.md`.
+- **Autosave, an extra plugin (experimental):** `durable-dispatch-autosave` has a hook that saves each file by itself before an edit, in local sessions of Claude Code (Code tab, terminal). All edits of one request are one change. The main plugin still has no hook. Tested with Claude Code 2.1.358 on Linux, and not yet on Windows or macOS.
+- **An undo passes over a save with no change after it.** Before, such a save used up one undo that did nothing.
+- **Corrected:** when two first saves in a new project started at the same moment, one of them could fail or get a second record for the same folder.
+- For the tests of the plugin: a token limit for the large test, so that it stops between two runs.
+- The ideas for the list before an undo, the saved folder and the hook come from the plugin [checkpoint](https://github.com/Manavarya09/checkpoint), and the ideas for the messages of the hook and the token limit from [agent-comm](https://github.com/keshrath/agent-comm) (both MIT). The code is our own.
+
 ## 2.2.7 (2026-12-26, ddctl 1.25.2): undo first, `/rewind` and git compared, a short setup
 
 - **Undo, `/rewind` and git:** the README, the guide and `/ddhelp` compare the three, and say when you do not need this plugin.

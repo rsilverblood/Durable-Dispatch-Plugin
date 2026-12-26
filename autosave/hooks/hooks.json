@@ -1,0 +1,20 @@
+{
+  "description": "Saves each file before Claude changes it, so that an undo is possible",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/save-before-edit.sh\"",
+            "timeout": 30,
+            "onFailure": "continue",
+            "statusMessage": "Saving the file for an undo"
+          }
+        ]
+      }
+    ]
+  }
+}
