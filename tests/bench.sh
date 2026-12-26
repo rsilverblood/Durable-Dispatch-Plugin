@@ -73,6 +73,8 @@ if [ -n "$AB" ]; then   # --ab: the other ddctl and this one, in turn, on worlds
   for w in "$ROOT" "$ROOT2"; do mkdir -p "$w/projects/app/jobs/$LJ/scratch/big"; for k in $(seq 400); do echo "file $k" > "$w/projects/app/jobs/$LJ/scratch/big/f$k"; done; done
   NJ="$(ls "$ROOT/projects/app/jobs" | wc -l | tr -d ' ')"
   ab "index app ($NJ jobs, 400 more files)" "index app"; ab "index, all projects ($NJ jobs)" "index"; ab "state app ($NJ jobs)" "state app"
+  for w in "$ROOT" "$ROOT2"; do for k in $(seq 1000 1099); do mkdir -p "$w/projects/app/snapshots/1790000000-$k"; echo x > "$w/projects/app/snapshots/1790000000-$k/SNAPSHOT.txt"; done; done
+  ab "purge, dry run (100 newer snapshots)" "purge app --auto --dry-run"; rm -rf -- "${ROOT:?}/projects/app/snapshots/"1790000000-* "${ROOT2:?}/projects/app/snapshots/"1790000000-*
   # Real use: the rows above set DD_NOW, so no clock read starts a program. These rows read the real clock, as a session
   # does (before ddctl 1.17.1, each read started the program date). Project rc has its own task and job in real time.
   for w in "$BASE/home" "$W2/home"; do mkdir -p "$w/code/rc"; echo "real clock" > "$w/code/rc/a.txt"; done

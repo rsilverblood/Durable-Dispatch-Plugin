@@ -14,7 +14,7 @@ P="${1:-}"; if [ -z "$P" ]; then if [ -d "$HERE/plugin" ]; then P="$HERE/plugin"
 S="$P/skills"; K="$S/durable-dispatch"; DD="$K/scripts/ddctl"; T="$HERE"
 CORE="$K/SKILL.md"; PROTO="$K/references/protocol.md"; DSK="$K/references/install.md"
 README="$P/GUIDE.md"; LISTING="$P/README.md"; REFS="$(ls "$K"/references/*.md 2>/dev/null | tr '\n' ' ')"
-DOCS="$README $LISTING $CORE $REFS $(ls "$P"/agents/*.md 2>/dev/null | tr '\n' ' ')"; APPF="$K/references/app-facts.md"
+DOCS="$README $LISTING $P/SETUP.md $P/skills/ddhelp/SKILL.md $P/skills/ddsetup/SKILL.md $CORE $REFS $(ls "$P"/agents/*.md 2>/dev/null | tr '\n' ' ')"; APPF="$K/references/app-facts.md"
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); echo "  ok   $1"; }
 bad(){ FAIL=$((FAIL+1)); echo "  FAIL $1${2:+: $2}"; }
@@ -42,7 +42,7 @@ checks(){
   # --- versions and the script file ---
   v="$(sed -n 's/^DDCTL_VERSION=//p' "$DD")"
   same "the install reference names the version of the script" "$(sed -n 's/^- Version: `ddctl \(.*\)`$/\1/p' "$DSK")" "$v"
-  same "SKILL.md checks for the version of the script" "$(grep -o 'does not print `ddctl [0-9.]*`' "$CORE" | grep -o '[0-9][0-9.]*')" "$v"
+  same "the resume check looks for the version of the script" "$(grep -o 'does not print `ddctl [0-9.]*`' "$K/references/records.md" | grep -o '[0-9][0-9.]*')" "$v"
   same "the README names the version of the script" "$(grep -o 'helper script ddctl [0-9]*\.[0-9]*\.[0-9]*' "$README" | grep -o '[0-9][0-9.]*$')" "$v"
   same "the help text of ddctl names its own version" "$(bash "$DD" help | sed -n '1s/^ddctl \([0-9.]*\):.*/\1/p')" "$v"
   same "the README names the version of the plugin" "$(grep -o 'Plugin version [0-9][0-9A-Za-z.-]*[0-9A-Za-z]' "$README" | sed 's/^Plugin version //')" "$(sed -n 's/.*"version": "\(.*\)".*/\1/p' "$P/.claude-plugin/plugin.json")"
@@ -57,8 +57,8 @@ checks(){
   cmds="$(sed -n '/^case "\$CMD" in/,$p' "$DD" | grep -o -E '(^|[ ;(])[a-z-]+\)' | tr -d ' ;()' | sort -u)"
   miss="$(grep -h -o -E '`ddctl [a-z][a-z-]*' $DOCS | sed 's/^`ddctl //' | sort -u | while read -r x; do printf '%s\n' "$cmds" | grep -qx -- "$x" || echo "$x"; done)"
   none "each ddctl command that the skills and the README name is a command of ddctl" "$miss"
-  # A line that starts with /plugin is a command of Claude Code, with options of its own (the install line, since 2.0.0)
-  miss="$(grep -h -v '^/plugin ' $DOCS | grep -o -E -- '--[a-z][a-z-]+' | sort -u | while read -r x; do grep -q -F -- "$x" "$DD" "$T/simulate.sh" "$T/mutate.sh" "$T/bench.sh" "$T/probe.sh" || echo "$x"; done)"   # not this file: it names a wrong option below
+  # A line that starts with /plugin is a command of Claude Code, with options of its own (the install line, since 2.0.0). wsl is a command of Windows
+  miss="$(grep -h -v '^/plugin ' $DOCS | sed 's/wsl --install//g' | grep -o -E -- '--[a-z][a-z-]+' | sort -u | while read -r x; do grep -q -F -- "$x" "$DD" "$T/simulate.sh" "$T/mutate.sh" "$T/bench.sh" "$T/probe.sh" || echo "$x"; done)"   # not this file: it names a wrong option below
   none "each option that the skills and the README name is in ddctl or in a test script" "$miss"
   keys="$(sed -n '/^pref_table(){/,/^PTAB$/p' "$DD" | sed -n 's/^@\([a-z_]*\) .*/\1/p')"
   miss="$(for k in $keys; do grep -q "^| \`$k\` " "$README" || echo "$k"; done)"
@@ -81,10 +81,21 @@ checks(){
   none "each line of ddctl monitor is in ddctl and has a row in the long-run reference" "$miss"
   miss="$(for x in $(sed -n 's/^RESULT_EVENTS="\(.*\)"$/\1/p' "$DD"); do grep -q "^| \`$x\` |" "$K/references/results.md" || echo "$x"; done)"
   none "each result event of ddctl has a row in results.md" "$miss"
-  miss="$(for x in $(grep -o -E '(exit|return) [1-7]([^0-9]|$)' "$DD" | grep -o '[1-7]' | sort -u); do grep -q "Exit codes:.* $x " "$CORE" || echo "exit $x"; done)"
-  none "each exit code of ddctl is in the list of SKILL.md" "$miss"
-  miss="$(grep -h -o -E 'SKILL\.md`, "[^"]+"' $DOCS | sort -u | sed 's/^SKILL\.md`, "//; s/"$//' | while IFS= read -r x; do grep -q -E "^(#+ |\*\*|- \*\*)$x" "$CORE" || echo "$x"; done)"
-  none "each part of SKILL.md that another text cites exists" "$miss"
+  miss="$(for x in $(grep -o -E '(exit|return) [1-7]([^0-9]|$)' "$DD" | grep -o '[1-7]' | sort -u); do grep -q "Exit codes:.* $x " "$K/references/work.md" || echo "exit $x"; done)"
+  none "each exit code of ddctl is in the list of work.md" "$miss"
+  miss="$(for x in $(grep -o -E '`[a-z-]+\.md`' "$CORE" | tr -d '`' | sort -u); do [ -f "$K/references/$x" ] || echo "SKILL.md names $x, and there is no such file"; done
+    for f in "$K"/references/*.md; do grep -q -F "\`${f##*/}\`" "$CORE" || echo "SKILL.md does not name ${f##*/}"; done)"
+  none "SKILL.md names each reference file, and each file that it names exists" "$miss"
+  # The user must read before the start that this is an experiment with no warranty (the user, 2026-12-26)
+  miss="$(for f in "$LISTING" "$README" "$P/SETUP.md"; do for x in "EXPERIMENTAL" "not .*production code" "no warranty" "no guarantee of support" "not liable" "not replace a backup"; do head -n 22 "$f" | tr '\n' ' ' | grep -q -i -E "$x" || echo "${f##*/} does not say: $x"; done; done
+    for x in "EXPERIMENTAL" "production" '"AS IS"' "WITHOUT WARRANTY OF ANY KIND" "NO guarantee of" "NOT LIABLE" "you waive" "make your own backup" "section 7(a)"; do tr '\n' ' ' < "$P/NOTICE.md" | tr -s ' ' | grep -q -F -- "$x" || echo "NOTICE.md does not say: $x"; done; grep -q "experimental" "$K/references/all-settings.md" || echo "the guided setup does not say it")"
+  none "the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup" "$miss"
+  # The guided setup marks settings by their name: each name must be a setting of ddctl
+  keys="$(sed -n 's/^@\([a-z_]*\) .*/\1/p' "$DD" | sort -u)"; miss="$(grep -E '^ +- Write ' "$K/references/all-settings.md" | grep -o -E '`[a-z]+(_[a-z]+)*`' | tr -d '`' | sort -u | while IFS= read -r x; do case "$x" in auto|off|ask|none|enable|false) continue;; esac; printf '%s\n' "$keys" | grep -q -x "$x" || echo "$x"; done)"
+  none "each setting that the guided setup names is a setting of ddctl" "$miss"
+  miss="$(grep -h -o -E 'SKILL\.md`, "[^"]+"' $DOCS | sort -u | sed 's/^SKILL\.md`, "//; s/"$//' | while IFS= read -r x; do grep -q -E "^(#+ |\*\*|- \*\*)$x" "$CORE" || echo "$x"; done
+      grep -h -o -E 'references/[a-z-]+\.md`(, part)?,? "[^"]+"' $DOCS | sort -u | while IFS= read -r x; do f="${x%%\`*}"; x="${x#*\"}"; x="${x%\"}"; grep -q -E "^(#+ |\*\*|- \*\*|[0-9]+\. \*\*)$x" "$K/$f" || echo "$f: $x"; done)"
+  none "each part of a skill file that another text cites exists" "$miss"
   miss="$(grep -h -o -E 'protocol\.md`, section [0-9]+' $DOCS | grep -o '[0-9]*$' | sort -u | while read -r x; do grep -q "^## $x\. " "$PROTO" || echo "section $x"; done)"
   none "each section of protocol.md that another text cites exists" "$miss"
   miss="$(grep -h -o -E '`(tests|scripts|references|hooks|agents)/[A-Za-z0-9._-]+' $DOCS | tr -d '`' | sort -u | while read -r x; do
@@ -110,7 +121,7 @@ checks(){
   none "the skills and the README hold no contraction and no semicolon outside code" "$miss"
   none "each ddctl example in the skills and the README runs without a usage error" "$(examples)"
   # A cap on the size of each text file (2.0.0): text that only grows costs each session that loads it. The files that most chats load have a lower cap (2.2.1)
-  miss="$(for f in "$CORE" $REFS; do case "${f##*/}" in SKILL.md) x=15000;; protocol.md) x=17000;; cloud.md) x=4000;; limits.md|transfer.md|team-chat.md) x=7500;; *) x=14000;; esac; k="$(wc -c < "$f" | tr -d ' ')"
+  miss="$(for f in "$CORE" $REFS; do case "${f##*/}" in SKILL.md) x=4300;; work.md) x=9000;; protocol.md) x=11000;; cloud.md) x=4000;; plan.md) x=5000;; records.md|limits.md|transfer.md) x=7500;; team-chat.md) x=8500;; team.md) x=13800;; *) x=13000;; esac; k="$(wc -c < "$f" | tr -d ' ')"
       [ "$k" -le "$x" ] || echo "${f##*/} has $k bytes, the limit is $x"; done)"
   none "each skill file is at or below its size limit" "$miss"
   miss="$(grep -h -o -E '`[^`]*`' $DOCS | tr -d '`' | grep -o -E 'mcp__[A-Za-z_-]+|device_[a-z_]+|get_device_info|[A-Z][a-z]+([A-Z][a-z]+)+' | sort -u | while read -r x; do grep -q -F -- "\`$x\`" "$APPF" 2>/dev/null || echo "$x"; done)"
@@ -128,6 +139,10 @@ checks(){
       [ "$(sed '/^```/,/^```/d' "$LISTING" | wc -w)" -ge 40 ] || echo "fewer than 40 words"; [ -f "$P/LICENSE" ] || echo "no LICENSE")"
   none "the listing says what the plugin runs, and the plugin has a license" "$miss"
   # The warning about usage is in each version (the user, 2026-12-25), and it names the features that this version has
+  # The user, 2026-12-26: a worker chat asks for its permissions only at its start, and only the main chat speaks with the user
+  miss="$(x="$(grep 'pastes: "Join the team of project' "$K/references/team.md")"; for w in 'Rename this chat' 'ask me for each permission that you expect to need' 'After that, ask me nothing'; do case "$x" in *"$w"*) ;; *) echo "team.md: the prompt for a worker chat does not say: $w";; esac; done
+    for w in '**The main chat is your only way to the user.**' '## Setup: ask for all permissions now' '**A permission that you missed.** Show no card.'; do grep -q -F "$w" "$K/references/team-chat.md" || echo "team-chat.md does not say: $w"; done)"
+  none "a worker chat asks for its permissions at its start, and only the main chat speaks with the user" "$miss"
   miss="$(for f in "$LISTING" "$README"; do x="$(grep '^> \*\*Before you use it: some features use a lot more of your plan\.\*\*' "$f")"; [ -n "$x" ] || { echo "${f##*/} has no warning about usage"; continue; }
       for w in "Long runs" "parallel agents" $(grep -q '^cmd_team()' "$DD" && echo teams) $(grep -q '^cmd_turbo()' "$DD" && echo Turbo) "raise your usage dramatically" "does not suit every project"; do case "$x" in *"$w"*) ;; *) echo "${f##*/}: the warning does not name $w";; esac; done; done)"
   none "the listing and the guide warn about usage, and name each costly feature" "$miss"
@@ -143,7 +158,7 @@ if [ "$PROVE" = 0 ]; then echo "SELF-CHECK of $P"; checks; echo "RESULT: $PASS p
 # --prove: one planted defect for each check. Line format: CHECK NAME ~~ FILE (from the plugin folder) ~~ sed program
 DEFECTS="$(cat <<'DEFECTS_END'
 the install reference names the version of the script ~~ skills/durable-dispatch/references/install.md ~~ s/^- Version: `ddctl .*`$/- Version: `ddctl 0.0.1`/
-SKILL.md checks for the version of the script ~~ skills/durable-dispatch/SKILL.md ~~ s/does not print `ddctl [0-9.]*`/does not print `ddctl 0.0.1`/
+the resume check looks for the version of the script ~~ skills/durable-dispatch/references/records.md ~~ s/does not print `ddctl [0-9.]*`/does not print `ddctl 0.0.1`/
 the README names the version of the script ~~ GUIDE.md ~~ s/helper script ddctl [0-9.]*[0-9]/helper script ddctl 0.0.1/
 the help text of ddctl names its own version ~~ skills/durable-dispatch/scripts/ddctl ~~ s/^ddctl [0-9.]*: helper for/ddctl 0.0.1: helper for/
 the README names the version of the plugin ~~ .claude-plugin/plugin.json ~~ s/"version": "[^"]*"/"version": "0.0.1"/
@@ -160,9 +175,17 @@ each default in the README is the default of ddctl ~~ GUIDE.md ~~ s/^| `stale_da
 each kind of index line is in ddctl and in the table of index-lines.md ~~ skills/durable-dispatch/references/index-lines.md ~~ s/`PURGE_ASK`/`PURGE-ASK`/
 each line of ddctl monitor is in ddctl and has a row in the long-run reference ~~ skills/durable-dispatch/references/long-runs.md ~~ /^| `WATCHDOG_STALE` |/d
 each result event of ddctl has a row in results.md ~~ skills/durable-dispatch/references/results.md ~~ /^| `CORRECTION` |/d
-each exit code of ddctl is in the list of SKILL.md ~~ skills/durable-dispatch/SKILL.md ~~ s/, 7 a time limit is reached/, a time limit is reached/
-each part of SKILL.md that another text cites exists ~~ skills/durable-dispatch/SKILL.md ~~ s/^## Waits$/## Pauses/
-each section of protocol.md that another text cites exists ~~ skills/durable-dispatch/references/protocol.md ~~ s/^## 9\. /## 19. /
+each exit code of ddctl is in the list of work.md ~~ skills/durable-dispatch/references/work.md ~~ s/, 7 a time limit is reached/, a time limit is reached/
+the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ README.md ~~ s/EXPERIMENTAL\. Use it/Use it/; s/is an experiment, and/is/
+the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ NOTICE.md ~~ s/is NOT LIABLE/is responsible/
+the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ SETUP.md ~~ s/ The undo of the plugin does not replace a backup\.//
+each setting that the guided setup names is a setting of ddctl ~~ skills/durable-dispatch/references/all-settings.md ~~ s/`max_workers`/`max_worker`/
+the skills and the README hold no contraction and no semicolon outside code ~~ SETUP.md ~~ 3s/$/ It doesn't matter./
+SKILL.md names each reference file, and each file that it names exists ~~ skills/durable-dispatch/SKILL.md ~~ s/`links\.md`, //
+SKILL.md names each reference file, and each file that it names exists ~~ skills/durable-dispatch/SKILL.md ~~ s/`team-chat\.md`/`team-chats.md`/
+each part of a skill file that another text cites exists ~~ skills/durable-dispatch/references/records.md ~~ s/^## Waits$/## Pauses/
+each part of a skill file that another text cites exists ~~ skills/durable-dispatch/references/work.md ~~ s/^## Roles$/## Kinds/
+each section of protocol.md that another text cites exists ~~ skills/durable-dispatch/references/protocol.md ~~ s/^## 4\. /## 14. /
 each file that the skills and the README name exists ~~ GUIDE.md ~~ $s/$/ See `tests\/no-such-file.sh`./
 each skill has the name of its folder ~~ skills/durable-dispatch/SKILL.md ~~ 2s/^name: .*/name: other-name/
 the README and the install reference give the same number of checks ~~ GUIDE.md ~~ s/# [0-9]* checks/# 5 checks/
@@ -181,6 +204,8 @@ the listing names the version of the plugin ~~ README.md ~~ s/^Version [0-9][0-9
 the listing gives the number of settings and the defaults that the README gives ~~ README.md ~~ s/^| `mode` | eco |/| `mode` | fast |/
 the listing gives the number of settings and the defaults that the README gives ~~ README.md ~~ s/holds [0-9]* settings/holds 7 settings/
 the listing says what the plugin runs, and the plugin has a license ~~ README.md ~~ s/no network connection/a network connection/
+a worker chat asks for its permissions at its start, and only the main chat speaks with the user ~~ skills/durable-dispatch/references/team.md ~~ s/ After that, ask me nothing: the main chat speaks for you\.//
+a worker chat asks for its permissions at its start, and only the main chat speaks with the user ~~ skills/durable-dispatch/references/team-chat.md ~~ s/ Show no card\. Take the first way/ Take the first way/
 the listing and the guide warn about usage, and name each costly feature ~~ README.md ~~ s/^> \*\*Before you use it:.*/> Use it./
 the listing and the guide warn about usage, and name each costly feature ~~ GUIDE.md ~~ s/teams of chats and Turbo Mode can raise/teams of chats can raise/
 each file names the author in one way ~~ NOTICE.md ~~ s/^Copyright (C) 2026 rsilverblood/Copyright (C) 2026 Somebody/

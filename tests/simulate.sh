@@ -857,9 +857,14 @@ phase6(){
   export DD_NOW=$((T0+100*DAY)); c task app start desktop-2 30 "edit again" >/dev/null; snap="$(c snapshot app "$PROJ" README.md | sed -n 's/^SNAPSHOT //p')"
   printf 'size_warn: 1KB\nenable_auto_purge: enable\nauto_purge_days: 90\n' > "$ROOT/PREFERENCES.md"; export DD_NOW=$((T0+200*DAY))
   has "the index counts the old snapshot" "$(c index)" "1 archived jobs or snapshots"
+  mkdir -p "$ROOT/projects/app/snapshots/$((T0+199*DAY))-7/files"; printf 'x\n' > "$ROOT/projects/app/snapshots/$((T0+199*DAY))-7/SNAPSHOT.txt"; head -c 3200000 /dev/zero > "$ROOT/projects/app/snapshots/$((T0+199*DAY))-7/files/big"
+  lacks "purge --auto leaves a snapshot below the age" "$(c purge app --auto --dry-run)" "$((T0+199*DAY))-7"; has "a size of 3 MB shows as MB" "$(c usage)" "total=3."
   out="$(c purge app --auto --dry-run)"; has "the dry run lists the old snapshot" "$out" "WOULD_PURGE snapshot $old"
   out="$(c purge app --all)"; has "purge removes the old snapshot" "$out" "PURGED snapshot $old"
   check "the snapshot of the unfinished task stays, even with --all" test -f "$ROOT/projects/app/snapshots/$snap/SNAPSHOT.txt"
+  for k in pause handoff yield; do case "$k" in pause) c task app pause "a break" >/dev/null 2>&1;; *) c task app take desktop-2 30 >/dev/null 2>&1; c task app $k "the next step" --holder desktop-2 >/dev/null 2>&1;; esac   # 1.25.2: a yielded task is unfinished work too
+    out="$(c purge app --all --dry-run)"; lacks "after $k, a purge does not take the snapshot of the task" "$out" "$snap"; done
+  has "the task is yielded now" "$(c task app show)" "status: yielded"; c task app take desktop-2 30 >/dev/null 2>&1
   c task app done --holder desktop-2 >/dev/null 2>&1 || c task app done >/dev/null; has "after the task is done, purge removes it" "$(c purge app --older-than 90)" "PURGED snapshot $snap"
   ln -s "$HOMEX" "$ROOT/projects/app/snapshots/1-1"; c purge app --all >/dev/null; check "a symlink in snapshots/ is never followed" test -f "$HOMEX/IMPORTANT.txt"
   echo " the preferences file"
@@ -2062,7 +2067,7 @@ phase15(){
   k=20261124-2009-stop; make_new_job "$k" "$DD_NOW"; DD_CRASH_AT=apply:after-backup c apply app "$k" "$PROJ" --holder desktop-a >/dev/null 2>&1
   has "recover holds the pin file open" "$(DD_NOW=$((DD_NOW + 99999)) pinned recover app "$k" "$PROJ" --fix)" "projects/app/jobs/.pin"
   has "archive holds the pin file open" "$(pinned archive app)" "projects/app/jobs/.pin"
-  has "purge holds the pin file open" "$(pinned purge app --all --dry-run)" "projects/app/jobs/.pin"
+  has "purge holds the pin file open" "$(pinned purge app --all)" "projects/app/jobs/.pin"
   has "usage holds the pin file of a project open" "$(pinned usage)" "projects/app/jobs/.pin"
   mkdir -p "$HOMEX/code/lib"; echo l > "$HOMEX/code/lib/l.txt"; c init lib "$HOMEX/code/lib" >/dev/null
   out="$(pinned index)"; n=0; case "$out" in *"projects/app/jobs/.pin"*) n=$((n+1));; esac; case "$out" in *"projects/lib/jobs/.pin"*) n=$((n+1));; esac
@@ -3361,6 +3366,22 @@ PY
   export DD_NOW=$((T0+11000)); c task shop take linked-1 60 --new-prompt >/dev/null 2>&1; has "but the user can make it the main chat after a stop" "$(c test-session blog probe --holder linked-1 2>&1)" "TEST_SESSION recorded for linked-1: 1 of 3"
   tm linked-1 need none "nothing" >/dev/null; tm linked-1 start --asked "go on with a team" --chats 2 --judge go "clear" --minutes 40 >/dev/null; tm linked-3 join >/dev/null; has "and then it leads its own team like each main chat" "$(tm linked-1 show | head -n 1) $(c test-session blog probe --holder linked-1 2>&1)" "TEAM live master=linked-1"; has "a main chat that was a worker chat before can start other chats" "$(c test-session blog probe --holder linked-1 2>&1)" "TEST_SESSION recorded for linked-1: 3 of 3"
   c task shop "done" --holder linked-1 >/dev/null 2>&1; has "when the team ended, its name is free for a main chat" "$(c test-session blog probe --holder linked-3 2>&1)" "TEST_SESSION recorded for linked-3: 1 of 3"
+  echo " a damaged record of a team gives no right (1.25.2)"
+  sec
+  reset_world; export DD_NOW=$T0; pd="$ROOT/projects/shop"; for n in shop blog; do mkdir -p "$HOMEX/code/$n"; echo one > "$HOMEX/code/$n/a.txt"; c init "$n" "$HOMEX/code/$n" >/dev/null; done; c prefs set test_sessions_max 9 >/dev/null; tm(){ local w="$1"; shift; c team shop "$@" --holder "$w" 2>&1; }
+  c task shop start linked-m 170 "big work" >/dev/null; for n in 1 2 3 4; do c ticket shop "20261124-100$n-p" --goal g --scope "p$n.txt" --done d --issuer linked-m --est 60 >/dev/null; done; long="$(printf 'write the page with all prices of the shop and check each of them two times with the list %.0s' 1 2)"
+  c ticket shop 20261124-1005-long --goal "$long" --scope "docs/one.txt" --done d --issuer linked-m --est 60 >/dev/null; c ticket shop 20261124-1006-esc --goal "$(printf 'a \033[31mred\007 title')" --scope "docs/two.txt" --done d --issuer linked-m --est 60 >/dev/null
+  tm linked-m need none "nothing" >/dev/null; tm linked-m start --asked "use a team" --chats 4 --judge go "clear" --minutes 100 >/dev/null; for n in 1 2 3; do tm "linked-$n" join >/dev/null; done; jf="$pd/team/chats/linked-1/JOINED"; jg="$(cat "$jf")"; tg="$(cat "$pd/team/TEAM")"
+  sess(){ out="$(c test-session blog probe --holder "$1" 2>&1)"; rc=$?; echo "$rc $out"; }; dam(){ printf "$1" > "$jf"; sess linked-1; }
+  has "an empty record of a worker chat gives no right to start chats" "$(dam '')" "4 ddctl: only a main chat starts other chats"; has "a half-written one gives none" "$(dam 'J')" "4 ddctl: only a main chat"; has "a time that is no number gives none" "$(dam 'J NaN\n')" "4 ddctl: only a main chat"
+  has "a time that was cut off gives none" "$(dam "J ${T0:0:5}")" "4 ddctl: only a main chat"; has "a number that is too long gives none" "$(dam 'J 99999999999999999999\n')" "4 ddctl: only a main chat"; has "a damaged line after a good one gives none" "$(dam "J 1000000001\n???\n")" "4 ddctl: only a main chat"; has "the refusal says that the record is damaged, and the way out" "$(dam 'J NaN\n')" "is damaged, so ddctl takes the careful answer. A main chat takes another name for --holder"
+  has "a record with Windows line ends is not damaged" "$(dam "J $T0\r\n")" "Send the wish to the main chat"; has "a good record with no line end is not damaged" "$(dam "J $T0")" "Send the wish to the main chat"
+  printf 'J %s\nD %s no work left' "$T0" "$T0" > "$jf"; has "a chat that the main chat closed stays closed when the line end is missing" "$(tm linked-1 leave)" "linked-1 is not in the team"
+  printf 'J NaN\n' > "$jf"; out="$(tm linked-4 join)"; lacks "a damaged record of one chat gives no error of the shell when another chat joins" "$out" "integer"; has "that chat joins" "$out" "TEAM JOINED linked-4: chat 3 of 4, start 4 of 16"; printf '%s\n' "$jg" > "$jf"
+  : > "$pd/team/TEAM"; has "with an empty TEAM file, a worker chat starts nothing" "$(sess linked-1)" "4 ddctl: only a main chat"; printf '%s\n' "$tg" | sed 's/^start [0-9]*/start 99999999999999999999/' > "$pd/team/TEAM"; has "with a start time that cannot be read, a worker chat starts nothing" "$(sess linked-1)" "4 ddctl: only a main chat"
+  has "and such a team counts as stopped, for each chat" "$(tm linked-1 show | head -n 1)" "TEAM stopped"; has "a chat that never was in a team starts what it wants" "$(sess linked-9)" "0 TEST_SESSION recorded for linked-9: 1 of 9"; printf '%s\n' "$tg" > "$pd/team/TEAM"
+  out="$(c claim shop 20261124-1005-long linked-1 60 2>&1)"; has "the line about new work shortens a long goal at a word, and says so" "$out" "two times with the list write the ... (files: docs/one.txt)"; out="$(c claim shop 20261124-1006-esc linked-2 60 2>&1)"; has "it has no control character" "$out" "NEW_WORK: this chat now does: a [31mred title (files"
+  eq "a text with control characters goes into no record with them" "$(LC_ALL=C grep -l "$(printf '\033')" "$pd"/jobs/*/TICKET.md "$pd/LOG.md" "$pd/TASK" 2>/dev/null | wc -l)" 0
   echo " the index of a large project"
   sec
   reset_world; export DD_NOW=$T0; S="$HOMEX/code/big shop"; mkdir -p "$S/src" "$S/node_modules/x"; printf 'def handler(a):\n    return a\nclass Shop:\n' > "$S/src/a b.py"; printf 'x\n## Prices: all\r\n' > "$S/no.md"; echo 'function hidden() {' > "$S/node_modules/x/i.js"; printf 'def key_1():\n' > "$S/.env"; pd="$ROOT/projects/big-shop"

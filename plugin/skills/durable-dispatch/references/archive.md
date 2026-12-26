@@ -1,4 +1,4 @@
-Read by a session at a desktop resume check, or when ddctl prints a SIZE, PURGE, PURGE_ASK or STILL_OVER line (`references/protocol.md`, section 8).
+Read by a session at a desktop resume check, or when ddctl prints a SIZE, PURGE, PURGE_ASK or STILL_OVER line.
 
 # Archive, size and purge
 

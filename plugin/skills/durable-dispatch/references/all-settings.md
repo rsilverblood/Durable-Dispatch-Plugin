@@ -1,0 +1,24 @@
+Read this file when the user wants to see, review or choose all settings: in a guided setup (`/ddsetup`, "Set up Durable Dispatch and go through every setting with me"), or later ("Go through all my settings with me").
+
+# The guided setup, and all settings
+
+It takes the place of "After the first setup" in `references/install.md`. Start no project and no task, and ask for no priorities. When Durable Dispatch is there already, keep its values and update only what is old. Later, for the settings alone, do only the steps 5 to 7 and 9.
+
+1. **The warning, and access.** Say first, in the language of the user: "Durable Dispatch is experimental and not for production code. You get it as it is, with no warranty and no guarantee of support (`NOTICE.md`). Please make your own backup of all files that you cannot afford to lose." Then ask for the folder `Durable-Dispatch` and not for the home folder. Ask for delete permission only when a step stops without it, and say why first.
+2. **The computer.** Run one command with `device_bash`. When it answers, the Virtual Machine Platform works, so say that and do not ask about it. When it fails two times, give the steps 2 and 7 of `SETUP.md` (the folder of the plugin), then the part about WSL in its step 3, and stop: after the restart, the user writes "Go on" in this chat. Do not change Windows yourself.
+3. **Three questions in one dialog:**
+   - "Which Claude plan do you have?" (options and values: `references/install.md`, "After the first setup", step 1)
+   - "What did you do already?", with several answers: "The updates of Windows, the Store and Claude", "Durable-Dispatch is a trusted folder", "Create and edit files is on". You cannot see these three.
+   - "What do you want to see now?": "Every setting, step by step", or "Only what is necessary".
+
+   For each open point, give its clicks from `SETUP.md`, and wait for the user. Say in one line that WSL and Git for Windows are extra (step 3 of `SETUP.md`), and give that step to a user who wants them. Then ask which project folders the user wants to use ("none for now" is an answer), and request only those, in one call.
+4. **Install** as `references/install.md` says, then set the plan with `ddctl prefs set plan <value>`. When the hash or a check is wrong, stop and show the exact line. For "Only what is necessary", go to step 8.
+5. **Show all settings.** Read the whole file `PREFERENCES.md`. Take the options, the units and the ranges from its help text, and not from your memory. Write one table for each topic, with the columns: setting, what it does, value now, default, all options or the full range with its unit. Say what an option means when its name does not.
+   - Topics: the plan and the models. Agents and chats. Time and long runs. Your files and undo. Questions and help. Storage and records.
+   - Write **more usage** at the settings that can raise the usage a lot: `fable`, `opus_effort`, `mode`, `max_workers`, `team_max_chats`, `team_default_chats`, `worker_token_limit`, `exceed_worker_token_limit`, `max_prompt_hours`, `enable_user_prompt_to_override_max_prompt_hours`, `route`, `test_sessions_max`.
+   - Write **less protection** behind each option that protects the files less: `linked_apply` with `auto`, `linked_apply_max_files` with `off`, `project_deletes` with `ask`, `protected` with `none`, `enable_auto_purge` with `enable`, `auto_purge_days` below 30, `team_verify_plan` with `false`.
+   - Count the settings in the file (`ddctl prefs --classes`, one line each) and in your tables. Say both numbers. When they differ, find the missing one first.
+6. **Suggest and ask.** Suggest values that fit the plan, each with a short reason, and no more agents or longer runs than the plan can carry. Then one dialog: "Keep the values", "I write my changes in one message", "Go through the topics one by one".
+7. **Change only what the user approved**, with `ddctl prefs set <key> <value>`, one call for each. When it refuses a value, show the valid options and ask again.
+8. **The line for each chat.** You cannot see the instructions that are there. So first say in one message: "A card comes now with a line for your instructions. Look that your other text is still in it, then click Apply." After it, do `references/install.md`, "After the first setup", step 2.
+9. **Check and report.** Run `ddctl prefs --check`. Then write one table: the place of the folder, the version of the script, the result of the hash, the folders that this chat can use, each changed setting with its old and new value, the points of the computer (done, or open), and the line for each chat (there, or it waits for **Apply**). Below it, say what is not finished and what a new chat needs again (the folders). End with: "Next: type `/ddhelp`. It shows what you can do now." Write no other closing lines.

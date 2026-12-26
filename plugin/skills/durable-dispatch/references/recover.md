@@ -1,8 +1,8 @@
-Read by a session that recovers or investigates stopped work: an index line APPLY_INTERRUPTED, APPLYING, INTERRUPTED, INTERRUPTED_TASK, HANDOFF_TASK, YIELDED or WAITING, or a "Resume" or "Investigate" answer (protocol skill, sections 6 and 7).
+Read by a session that recovers or investigates stopped work: an index line APPLY_INTERRUPTED, APPLYING, INTERRUPTED, INTERRUPTED_TASK, HANDOFF_TASK, YIELDED or WAITING, or a "Resume" or "Investigate" answer.
 
 # Recover
 
-Review a job (`references/protocol.md`, section 5, step 1) before you change anything for it.
+Review a job (`references/protocol.md`, section 4, step 1) before you change anything for it.
 
 - **APPLY_INTERRUPTED:** `ddctl recover <id> <job> <project folder> --fix`.
   - NONE_APPLIED, or PARTIAL: `ddctl apply <id> <job> <project folder> --holder <holder> --resume`, then test and finish. For PARTIAL, `--fix` first rolls the copies back. It then prints `ROLLED_BACK` and `NOW NONE_APPLIED`: go on with `apply --resume`.
@@ -10,11 +10,11 @@ Review a job (`references/protocol.md`, section 5, step 1) before you change any
   - A line that starts with `ROLLED_BACK:` and gives a reason: an earlier session rolled the apply back on purpose, and RESULT.md has its reason. Do not apply the job again. Run `ddctl finish <id> <job> 1 NEEDS_REVISION "<the reason>" --holder <holder>`.
   - CONFLICT: files changed outside the job. Stop and ask the user.
   - If `finish` says that the project folder is not at its old path, add `--root <project folder>`.
-  - If `--fix` stops with "move failed", the rollback must remove a file that the job created. Request delete permission for the project folder (`SKILL.md`, "Safety rules"), then run it again.
+  - If `--fix` stops with "move failed", the rollback must remove a file that the job created. Request delete permission for the project folder (`references/work.md`, "Safety rules"), then run it again.
 - **`apply` stops with "no write right for: <paths>":** nothing changed, and the job keeps its state. A file or its folder is read-only, or another program holds a file open. Tell the user which paths, in one line. After the user's fix, run the same apply again. No release and no recover are needed.
 - **`apply` stops with "copy failed":** a file became read-only or held after the check. Run `ddctl release <id> <job> --holder <holder>`, then recover as for APPLY_INTERRUPTED.
 - **APPLYING with a valid lease:** if the stopped apply was your own, run `ddctl release <id> <job> --holder <holder>` at once. Otherwise, another session may still be working. Wait. If the user says that no other session is running, run `ddctl release <id> <job>`.
-- **INTERRUPTED job** (no valid seal): `ddctl claim` it, and compare its `files/` with the ticket's Goal. Write what is missing: CHANGES.txt (hashes from the current project files), PROPOSAL.md and changes.patch. Then seal it (`references/worker.md`, step 8): the seal uses the same nonce. A job that you finish this way still goes through section 5.
+- **INTERRUPTED job** (no valid seal): `ddctl claim` it, and compare its `files/` with the ticket's Goal. Write what is missing: CHANGES.txt (hashes from the current project files), PROPOSAL.md and changes.patch. Then seal it (`references/worker.md`, step 8): the seal uses the same nonce. A job that you finish this way still goes through the review and the apply (`references/protocol.md`, section 4).
 - **INTERRUPTED_TASK or HANDOFF_TASK:** `ddctl task <id> take <holder> <minutes>`. It prints the task and its "next" step. Examine the files, and continue from that step. For small work, `ddctl task <id> show` gives the snapshot name for `ddctl restore`.
 - When a recovery or a resume brings back work that stopped early, record `INTERRUPTION_RESUMED`, and after a rollback for a failed test, `ROLLBACK` (`references/results.md`).
 - **YIELDED or WAITING job or task:** a planned stop, not an interruption. When the prerequisites are met, claim the job (`ddctl claim`) or take the task (`ddctl task <id> take <holder> <minutes>`), and start from the next step on the index line.

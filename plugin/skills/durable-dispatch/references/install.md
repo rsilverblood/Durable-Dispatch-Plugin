@@ -1,4 +1,4 @@
-Read by a session that installs or updates ddctl, or that sets up the Durable-Dispatch folder (`references/protocol.md`, section 1).
+Read by a session that installs or updates ddctl, or that sets up the Durable-Dispatch folder.
 
 # Install or update ddctl
 
@@ -9,39 +9,41 @@ Read by a session that installs or updates ddctl, or that sets up the Durable-Di
    - It does not exist, and the home folder is connected: run `mkdir "<home folder>/Durable-Dispatch"` (in `device_bash`, the home folder is `$HOME/mnt/<home folder name>`), without `-p`. Tell the user in one line. If a file of that name exists, stop and tell the user.
    - It does not exist, and the home folder is not connected: do not request the home folder, because the skill does not need that much access. No tool of yours can make the folder, so ask the user once, in a normal message: "Press the Windows key and R together, type %USERPROFILE% and press Enter. Make a new folder there with the name Durable-Dispatch. Then tell me." After the answer, request `~/Durable-Dispatch`.
    - The request is refused: do not repeat it. Say that small changes still work, but with no undo and no resume. Say how to go on later: "Add folder" in the Claude desktop app, then `Set up Durable Dispatch`. Write no help lines (`references/help.md`), because the plugin is not on yet.
-   - The tools that reach the computer are missing or do not answer: the setup needs a chat in the Claude desktop app, with the computer on. Say that, and stop.
-   - `platform` in `get_device_info` is `darwin` (a Mac): say that the plugin does not support macOS, and stop.
+   - The tools that reach the computer are missing or do not answer: the setup needs a regular chat (not incognito) in the Claude desktop app, with the computer on. Say that, and stop.
+   - The folder tools work, but `device_bash` fails two times on a Windows computer: its virtual machine does not start. Mostly the Windows feature Virtual Machine Platform is off, or Windows was not restarted. Say that, give the steps 2 and 7 of `SETUP.md` (in the folder of the plugin), then its part about WSL, and stop. Do not change Windows yourself.
+   - `platform` in `get_device_info` is `darwin` (a Mac): say that the plugin was tested only on Windows and does not support macOS yet, and stop.
    - Until the folder is connected, small work continues without snapshots, and a cloud session uses chat mode (`references/transfer.md`). In an unattended run, do not ask: report in one line that the folder is missing.
-   The access is for one chat. Each new chat asks one time again, or the user adds the folder at the start.
+   The access is for one chat. A new chat asks one time again, or the user adds the folder at the start. The setting "Trusted folders" of the app (Settings, Desktop app) makes these questions fewer. Only the user can change it.
 2. The script is `scripts/ddctl` in this skill's folder. Its version, SHA-256 and size are under "The script" below.
 3. Copy the file `ddctl` with the command under "The script" below. Do not retype the script, because retyped text can hold typos.
 4. Check that `shasum -a 256 ddctl` (or `sha256sum ddctl`) prints the hash under "The script". If not, copy the file again.
 5. Desktop session: `mkdir -p Durable-Dispatch/bin`, then write the file to `Durable-Dispatch/bin/ddctl`. Cloud session: send the copy with the file transfer route (`references/transfer.md`) to `~/Durable-Dispatch/bin/ddctl`, then check the hash on the desktop with `sha256sum`. Never type the script, or an encoded copy of it, into a command: it is too large (see "Size" under "The script"). An update writes over the old file in the same way. Do not `chmod` it: you run it with `bash`.
-6. After each install or update: `ddctl init-root <Durable-Dispatch folder>`, with the folder's path as your shell shows it. The first time, this writes `.ddctl-root`, `projects/` and a `PREFERENCES.md` with defaults, and prints `NEW_SETUP`: do "After the first setup" below. After an update, it adds the lines for new settings and writes this version's help text. It keeps the user's values and the user's own `#` comments. It prints one `ADDED` line for each new setting.
-7. Only when the user also asked for work in a project: `ddctl begin` or `ddctl keep` makes its records. By hand: `ddctl init <id> <project folder>`. `SKILL.md`, "Resume check", step 2, gives the rule for the id. This records the folder name and its identity: the first git commit, the content of up to three top-level files, and the names of its top-level entries.
+6. After each install or update: `ddctl init-root <Durable-Dispatch folder>`, with the folder's path as your shell shows it. The first time, this writes `.ddctl-root`, `projects/` and a `PREFERENCES.md` with defaults, and prints `NEW_SETUP`: do "After the first setup" below, or go on in `references/all-settings.md` in a guided setup. After an update, it adds the lines for new settings and writes this version's help text. It keeps the user's values and the user's own `#` comments. It prints one `ADDED` line for each new setting.
+7. Only when the user also asked for work in a project: `ddctl begin` or `ddctl keep` makes its records. By hand: `ddctl init <id> <project folder>`. `references/records.md`, "Resume check", step 2, gives the rule for the id. This records the folder name and its identity: the first git commit, the content of up to three top-level files, and the names of its top-level entries.
 8. If the installed ddctl has the version under "The script" below, but SKILL.md names another version, the plugin and the computer are out of step. Use the installed ddctl, and tell the user in one line to install the waiting plugin update.
 
 ## After the first setup
 
 At `NEW_SETUP`, with a person there. A setup alone is no work: do not ask for priorities, and make no project and no task. When the message also asks for work, put all questions into one dialog: the plan (below), the priorities (`references/decisions.md`), and the yes for the change (`linked_apply`, `references/cloud.md`).
 
-1. Ask one question with AskUserQuestion: "Which Claude plan do you have? Your plan decides if I can use the model Fable." Options: "Pro", "Max 5x", "Max 20x", "Another plan, or not sure". Then run `ddctl prefs set plan pro`, `max5` or `max20`. For another plan that the user names, use its value (`references/preferences.md`). When the user is not sure, leave `unknown`: Claude then never uses Fable and never asks about it. Ask about no other setting.
-2. The line `Use the durable-dispatch skill at the start of every session.` belongs in the user's instructions for Claude. When the user's own message asks you to add it, propose it with `propose_setting_change` (setting `instructions`), and say: press Apply. Without that request or that tool, say where to add it: Settings, "Instructions for Claude". When the line is there already, skip this.
-3. When the message also asked for work, do it now. Then end with at most 6 short lines, the help line of `references/help.md` included: the setup is done, `Undo the last change` puts files back, `What was in progress?` shows open work, `Check my Durable Dispatch settings` shows the settings, each new chat asks one time for access to the folder, and `Show me the Durable Dispatch tutorial` gives example prompts.
+1. Ask one question with AskUserQuestion: "Which Claude plan do you have? Your plan decides if I can use the model Fable." Options: "Pro", "Max 5x", "Max 20x", "Another plan, or not sure". Then run `ddctl prefs set plan pro`, `max5` or `max20`. For another plan that the user names, use its value (`references/preferences.md`). When the user is not sure, leave `unknown`: Claude then never uses Fable and never asks about it. Ask about no other setting, unless the user wants to see or choose them (`references/all-settings.md`).
+2. The line `Use the durable-dispatch skill at the start of every session.` belongs in the user's instructions for Claude. When the user's own message asks you to add it, propose it with `propose_setting_change` (setting `instructions`), and say: press Apply. Without that request or that tool, say where to add it: Settings, "Your Claude", "Instructions". When the line is there already, skip this.
+3. When the message also asked for work, do it now. Then end with at most 7 short lines, the help line of `SKILL.md` included: the setup is done, the plugin is experimental and the user needs an own backup of important files, `Undo the last change` puts files back, `What was in progress?` shows open work, `Check my Durable Dispatch settings` shows the settings, a new chat can ask for access to the folder (fewer questions: Settings, "Desktop app", "Trusted folders"), and `Show me the Durable Dispatch tutorial` gives example prompts.
 
 ## The script
 
-- Version: `ddctl 1.25.1`
-- SHA-256 of the file: `33802f14efa9879b732a50ca1b732a5fcdedd586770c0a0dc07514e1631d247a`
-- Size: 3086 lines, about 330 KB. Bash on Linux, also the Linux shell that the Claude desktop app gives to Claude on Windows. macOS is not supported.
+- Version: `ddctl 1.25.2`
+- SHA-256 of the file: `a9a6064e31aac072b9d9653f82a0c08ed01add8739de456052554bb22322f59f`
+- Size: 3089 lines, about 330 KB. Bash on Linux, also the Linux shell that the Claude desktop app gives to Claude on Windows. macOS is not supported.
 
-The script is the file `scripts/ddctl` in this skill's folder. The "Base directory" line that shows when this skill loads gives the folder. Copy the file, and check its hash:
+The script is the file `scripts/ddctl` in this skill's folder. The "Base directory" line that shows when this skill loads gives the folder (after `/ddsetup`, it is `../durable-dispatch` from that line). Copy the file, and check its hash. In a cloud session, the copy goes to the folder that the file transfer needs:
 
 ```
-cp "<base directory of this skill>/scripts/ddctl" ddctl
-sha256sum ddctl        # or: shasum -a 256 ddctl
+mkdir -p /mnt/user-data/outputs/durable-dispatch
+cp "<folder of the skill durable-dispatch>/scripts/ddctl" /mnt/user-data/outputs/durable-dispatch/ddctl
+sha256sum /mnt/user-data/outputs/durable-dispatch/ddctl        # or: shasum -a 256
 ```
 
 Do not read the script into the conversation: it is too large (see "Size" above).
 
-The tests of ddctl are not part of the plugin. They are in the folder `tests/` of the source repository: `bash tests/simulate.sh all` runs 2101 checks, and `tests/mutate.sh` breaks 2124 copies of the script on purpose to show that each check can fail. Run them only in a disposable cloud workspace, because many broken copies are built to do harm.
+The tests of ddctl are not part of the plugin. They are in the folder `tests/` of the source repository: `bash tests/simulate.sh all` runs 2126 checks, and `tests/mutate.sh` breaks 2148 copies of the script on purpose to show that each check can fail. Run them only in a disposable cloud workspace, because many broken copies are built to do harm.

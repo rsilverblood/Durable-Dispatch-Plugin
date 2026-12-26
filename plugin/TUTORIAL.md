@@ -2,7 +2,7 @@
 
 This tour shows what you can say, and what then happens. Each part has example prompts that you can copy. The examples use an invented shop: a folder `my-shop` with a website and a small program. Put your own names in.
 
-You can also take the tour in the chat: say `Show me the Durable Dispatch tutorial`, or ask `What can Durable Dispatch do?`.
+You can also take the tour in the chat: say `Show me the Durable Dispatch tutorial`, or type `/ddhelp`.
 
 > **Before you use it: some features use a lot more of your plan.** Long runs, parallel agents, teams of chats and Turbo Mode can raise your usage dramatically. Use them selectively, for work that needs them. This plugin does not suit every project or every chat: for a quick question or a small one-time change, you may not need it.
 
@@ -10,10 +10,7 @@ Each part says what it costs: **low** (one or two short calls), **medium** (reco
 
 ## 1. The first five minutes (low)
 
-1. Follow the installation in `README.md`. It ends with this prompt:
-
-   `Set up Durable Dispatch on my computer. Also add this line to my instructions for Claude: Use the durable-dispatch skill at the start of every session.`
-
+1. Follow the installation in `SETUP.md`. It ends with `/ddsetup`, and then `/ddhelp`.
 2. Claude asks which plan you have, and shows a card with the line. Press Apply.
 3. Try a first change: `In my-shop, change the headline of index.html to "Welcome to our winter sale".`
 4. Take it back: `Undo the last change.`
@@ -84,6 +81,8 @@ Then, only if the plan shows a gain:
 - `Also add a page with opening hours.` (while the team works: a free chat takes it, with no new start)
 - `Stop the team.`
 
+Right after the start, open each new chat one time and answer its permission cards. After that, only the main chat speaks with you.
+
 One main chat gives out the parts, checks each result and puts it into your project. The others work in their own folders. Two chats never change the same file at the same time. When the main chat stops, all others stop too. A chat that is done gets the next work, and changes its title to fit. The main chat closes a chat only when there is no work for it.
 
 ## 8. Turbo Mode (high)
@@ -132,6 +131,7 @@ To prove a test, Claude breaks a copy of the file on purpose. The fault goes int
 
 ## 13. Your settings (low)
 
+- `/ddsetup` shows every setting with its options, and changes what you allow.
 - `Check my Durable Dispatch settings.`
 - `Set my plan to max5.`
 - `Never use more than 3 agents at the same time.`
@@ -147,6 +147,7 @@ You can also edit the file `Durable-Dispatch/PREFERENCES.md`. Each setting has i
 ## What it does not do
 
 - Claude can miss a rule. The script enforces the most important ones, not all.
-- It is no backup of your computer. It saves only files that Claude changes while the plugin is in use.
+- It is experimental, and not meant for production code. There is no warranty (`NOTICE.md`).
+- It is no backup of your computer. Make your own backup of all that you cannot afford to lose. It saves only files that Claude changes while the plugin is in use.
 - It does not see how much of your plan is left.
 - It needs the Claude desktop app on Windows, with the computer on and the folders connected.

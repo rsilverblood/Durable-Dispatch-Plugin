@@ -13,10 +13,14 @@ These skills name tools and limits of the Claude app. The app can change them. T
 - `get_device_info`: gives the connected folders and the `homeDirectories` list.
 - `device_request_folder_access`: asks the user for a folder that is not connected. The access is for one chat.
 - `device_request_delete_permission`: asks the user to allow deletes in a connected folder.
+- `request_access`: asks the user to allow a website in the built-in browser, after the browser said that it is not allowed yet. Scope `site` counts for all later chats, until the user removes it. `once` counts for one page. For some sites with a high risk, the app asks each time.
+- `computer_request_access`: asks the user for apps on the computer, up to 32 on one card, for one chat.
+- `WebSearch` and `WebFetch`: a web search, and the text of a public web page. They use no browser.
+- A permission card with no answer blocks the chat that shows it.
 - `propose_setting_change` (name prefix `mcp__claude_ai__`): shows a card with a line for the user's saved instructions. Nothing changes before the user presses Apply. Use it only when the user's own message asks for the line.
 - `AskUserQuestion`: a question to the user with options.
 - `SendUserFile`: sends a file to the user in the chat. The file gets a `fileUuid` that `device_commit_files` also takes.
-- `SendUserMessage`: a message to the user in a run with no person there.
+- `SendUserMessage`: a message to the user that does not end the turn. The user can answer while the turn runs, and the answer comes with the next tool result (seen on 2026-12-26).
 - `Agent`: starts a subagent. Its `model` takes a family name (`haiku`, `sonnet`, `opus` or `fable`), and its `effort` takes `low`, `medium`, `high`, `xhigh` or `max`. An `effort` needs the word of the user or of a skill.
 - `TaskList` and `TaskGet`: the task list of the chat, and one task of it.
 - `create_trigger`, `list_triggers`, `update_trigger` and `delete_trigger` (name prefix `mcp__claude-code-remote__`): the scheduled tasks of the user's account. Each firing starts a new session. With `requires_local_device` true, the runs use the computer. A delete of a scheduled task also deletes the chats that it started, and it cannot be undone.

@@ -1,4 +1,4 @@
-Read this file before you ask for the priorities of a chat, when ddctl prints `PRIORITIES_DUE`, and before you show the user a choice in a project.
+Read this file before you show the user a choice in a project. The question for the priorities stands in `references/work.md`, "Priorities and choices". Section 1 here has its details, for a case that `SKILL.md` leaves open.
 
 # Priorities and choices
 

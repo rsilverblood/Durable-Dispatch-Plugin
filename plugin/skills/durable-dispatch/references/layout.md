@@ -1,4 +1,4 @@
-Read by a session that must find or name a file in the Durable-Dispatch folder by hand, for example a job file to send or to read (`references/protocol.md`, section 2).
+Read by a session that must find or name a file in the Durable-Dispatch folder by hand, for example a job file to send or to read (`references/protocol.md`, section 1).
 
 # Layout of the Durable-Dispatch folder
 
@@ -6,10 +6,10 @@ Read by a session that must find or name a file in the Durable-Dispatch folder b
 Durable-Dispatch/
 ├── .ddctl-root   PREFERENCES.md   bin/ddctl   .no-replace (only where replacing a file is blocked)
 ├── PREFERENCES-LOG.md                 each change that `ddctl prefs set` made to a setting
-├── real-world-results/<chat id>.md   each time that the plugin helped in a chat, or missed (`SKILL.md`)
+├── real-world-results/<chat id>.md   each time that the plugin helped in a chat, or missed (`references/results.md`)
 ├── real-world-results/AUTO.log       events that ddctl records itself (codes and counts only): the evidence of what the plugin did
 ├── real-world-results/READS.log      each read of that folder: the time, the chat, what, and why
-├── checkpoints/<work>/               checkpoints of work that is only in a cloud workspace (`SKILL.md`). `.saved` holds the time of the last `ddctl saved`
+├── checkpoints/<work>/               checkpoints of work that is only in a cloud workspace (`references/transfer.md`). `.saved` holds the time of the last `ddctl saved`
 └── projects/<id>/
     ├── PROJECT.md      identity of the project folder
     ├── STATE.md        plan summary

@@ -4,7 +4,7 @@ Read this file before a wait or before you start a helper, when ddctl prints `LA
 
 ## Waits
 
-Before a declared wait (`SKILL.md`, "Waits"), first run the `task next` or `step` call that saves your place, then send each result file that exists only in the cloud workspace to the computer (`references/transfer.md`). Then record the save with `ddctl checkpoint <id> [<job>] "<what was saved>" --holder <holder>`, and declare the wait with `ddctl wait`. ddctl asks for a save (`CHECKPOINT_DUE`) only in a declared wait, because a restart in a gap with no declared wait was not seen in the records of 2026-11.
+Before a declared wait (`references/records.md`, "Waits"), first run the `task next` or `step` call that saves your place, then send each result file that exists only in the cloud workspace to the computer (`references/transfer.md`). Then record the save with `ddctl checkpoint <id> [<job>] "<what was saved>" --holder <holder>`, and declare the wait with `ddctl wait`. ddctl asks for a save (`CHECKPOINT_DUE`) only in a declared wait, because a restart in a gap with no declared wait was not seen in the records of 2026-11.
 
 An agent that goes on running while it waits (it checks a worker, a run or a lease) also obeys `agent_max_idle_timeout` ("Time limits" below).
 

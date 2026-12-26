@@ -21,7 +21,7 @@ A continuous run is work that goes on in new sessions until it is done or reache
 ## Start a continuous run
 
 Start one only when the user asks for work that runs on by itself, such as "run this for 3 days", "keep going until it is done" or "work on it overnight".
-1. Size the task: one job or a plan (`references/protocol.md`). Start or take the task.
+1. Size the task: one job or a plan (`SKILL.md`), and read the files of its row. Start or take the task.
 2. Start the run: `ddctl run <id> start <hours> --prompt --holder <holder>` with the hours that the prompt states, or `ddctl run <id> start default --holder <holder>` when it states none. When ddctl refuses, tell the user why in one line, and start the run with the hours that ddctl allows.
 3. Create the watchdog with `create_trigger`:
    - `cron_expression`: `0 * * * *` (each hour).
@@ -43,9 +43,9 @@ Start one only when the user asks for work that runs on by itself, such as "run 
 
 Each firing is a new session with no memory of the run.
 1. Choose the holder name `linked-w<HHMM>`, with the UTC time from `date -u +%H%M`.
-2. Find the Durable-Dispatch folder and check the version of ddctl (`SKILL.md`, "Resume check", steps 1 and 2). If `device_bash` does not answer after one retry, the computer is off or asleep: end the firing with no change. The next firing tries again.
+2. Find the Durable-Dispatch folder (`SKILL.md`). A firing that only checks needs no other file of the skill. If `device_bash` does not answer after one retry, the computer is off or asleep: end the firing with no change. The next firing tries again.
 3. Run `ddctl monitor <id> --fired --holder <holder>` in `device_bash`. It records the firing and starts the monitor again. Act on its lines (table below).
-4. After a `RESUME_DUE` line: `ddctl task <id> take <holder> 30 --continue-run`. Exit 4: another agent holds the task, so end the firing. Otherwise you are now the agent of the run: read `references/protocol.md` and `references/cloud.md`, record the entry that ddctl asks for, and continue from the next step.
+4. After a `RESUME_DUE` line: `ddctl task <id> take <holder> 30 --continue-run`. Exit 4: another agent holds the task, so end the firing. Otherwise you are now the agent of the run: read `references/records.md`, `references/cloud.md`, `references/protocol.md` and `references/worker.md` in one message, record the entry that ddctl asks for, and continue from the next step.
 5. Never use `claim --force`. A firing that only checks ends in a few tool calls.
 
 ## Lines

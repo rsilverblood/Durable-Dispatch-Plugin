@@ -6,7 +6,9 @@
 
 A larger task with Claude can stop at any time. A usage limit ends, the app closes, the cloud workspace restarts, or you go on in a new chat. Without a record, the next chat starts from zero, or it goes on from half-changed files. Durable Dispatch writes down each step on your computer, so that the next chat knows what is done and what comes next. For long work, an hourly check continues it by itself. And when a change breaks something, you can get the old files back.
 
-Version 2.2.1. The author tested it on one Windows computer, and no other person has used it yet. Read "Limits" before you install it.
+Version 2.2.2. The author tested it on one Windows computer, and one other person has used it so far. Read "Limits" before you install it.
+
+> **EXPERIMENTAL. Use it at your own risk.** Durable Dispatch is an experiment, and it is not meant for production code. You get it as it is: with no warranty, and with no guarantee of support. Make your own backup of all data that you cannot afford to lose, because the undo of this plugin does not replace a backup. The author is not liable for any loss or damage, as far as the law allows. The exact terms are in [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE).
 
 > **Before you use it: some features use a lot more of your plan.** Long runs, parallel agents, teams of chats and Turbo Mode can raise your usage dramatically. Use them selectively, for work that needs them. This plugin does not suit every project or every chat: for a quick question or a small one-time change, you may not need it.
 
@@ -14,11 +16,11 @@ Version 2.2.1. The author tested it on one Windows computer, and no other person
 
 - **Work that continues.** Each larger task has a written next step, and a list of approaches that failed. A new chat can start from it.
 - **Long runs.** You can say "run this for 3 days". An hourly scheduled task finds work that stopped and continues it, until the work is done or the time is over.
-- **Several chats, one master (new).** For a large project, one chat can lead a team of other chats. You halt all of them from the main chat: when it stops, the others stop too, mostly in 10 to 13 minutes. Claude maps what waits for what, and opens only as many chats as make the work faster. A chat that is done gets the next work, and gives itself a title that fits. Only the main chat starts other chats, so their number cannot grow by itself. A team uses more tokens than one chat, so it starts only when you ask, and a dialog asks you before it goes above your limits.
+- **Several chats, one master (new).** For a large project, one chat can lead a team of other chats. You halt all of them from the main chat: when it stops, the others stop too, mostly in 10 to 13 minutes. Claude maps what waits for what, and opens only as many chats as make the work faster. A chat that is done gets the next work, and gives itself a title that fits. Each new chat asks for all its permissions at its start, and after that only the main chat speaks with you. Only the main chat starts other chats, so their number cannot grow by itself. A team uses more tokens than one chat, so it starts only when you ask, and a dialog asks you before it goes above your limits.
 - **Recommendations that fit you (new).** Claude asks at the start of a chat what matters most to you. When your project has a fork, you get the problem, an example, the options with pros and cons, how each one fits your priorities, and a recommendation with its reasons.
 - **Turbo Mode (new).** Say "Turbo Mode", and Claude shows how far it can go above your limits: 2x, 4x or full. You pick, and it ends with the work. It starts only when more agents make the work faster.
 - **Selective memory (new).** You can connect two chats. Then each one knows what the other one does, and both share the facts that you choose. The global memory of Claude can stay off, and nothing is shared without your word.
-- **Help in the chat (new).** Ask `What can Durable Dispatch do?` for examples from your own project. Say `Preview this prompt: ...`, and you see a better prompt before anything runs.
+- **Help in the chat (new).** Type `/ddhelp`, or ask `What can Durable Dispatch do?`, for examples from your own project. Say `Preview this prompt: ...`, and you see a better prompt before anything runs.
 - **Closed projects.** A chat of one project gets nothing from another project, unless you allow it for a time: messages, copies of named files, or proposed changes.
 - **Changes that you can undo.** Say "Undo the last change", also in a new chat, and say it again to go further back. Small edits get a copy of the files with one short call. For larger changes, the plugin also checks that your files did not change in the meantime, and compares each written file with its fingerprint.
 - **Checked file transfers.** A file that Claude sends to your computer is compared with the original, so a damaged copy does not go in.
@@ -28,22 +30,41 @@ Version 2.2.1. The author tested it on one Windows computer, and no other person
 
 ## Requirements
 
-- The Claude desktop app on Windows. macOS is not supported.
-- A folder named `Durable-Dispatch` in your home folder, connected to your chats.
-- No other software, and no account other than your Claude account.
+| You need | Why |
+|---|---|
+| Windows 10 (version 2004 or later) or Windows 11, with the Claude desktop app | Only the desktop app can reach the files on your computer. The plugin was tested only on Windows. For now, do not expect it to work on macOS, on Linux or on a phone |
+| The Windows feature Virtual Machine Platform | The app uses it to run a small Linux machine on your computer. The script of the plugin runs in that machine, because it needs Bash |
+| A folder named `Durable-Dispatch` in your user folder (`%USERPROFILE%`), in the trusted folders of the app | The plugin keeps all its records there: the next steps, the saved files for undo, and your settings. A chat can end or lose its workspace, but this folder stays |
+| A regular chat, not an incognito chat | In an incognito chat, Claude cannot create files or run code |
+
+You need no other software, and no account other than your Claude account. WSL and Git for Windows are extra (step 3 of the installation).
 
 ## Install
 
-1. In the Claude app, open **Plugins**, then **Add**, then **Add marketplace**, and enter `rsilverblood/Durable-Dispatch-Plugin`. Install **Durable Dispatch**.
-2. Make the folder for the records: press the Windows key and R together, type `%USERPROFILE%` and press Enter. Make a new folder there with the name `Durable-Dispatch`.
-3. In the Claude desktop app, start a new chat. Open the **+** menu, choose **Add folder**, and add `Durable-Dispatch`. Add the folder of your project in the same way.
-4. Say: `Set up Durable Dispatch on my computer. Also add this line to my instructions for Claude: Use the durable-dispatch skill at the start of every session.`
+**Step by step, with each click: [plugin/SETUP.md](plugin/SETUP.md).** That page also says which settings of the Claude app matter. The short form takes 15 to 30 minutes, without the time for Windows updates:
 
-Claude installs its script, asks one question (your plan), and shows a card with the line for your instructions: press **Apply**. The setup takes a few minutes. When no card shows, add the line yourself: **Settings**, then **Instructions for Claude**.
+| Step | Why |
+|---|---|
+| 1. Update Windows, the apps of the Microsoft Store, and Claude | The plugin uses new parts of the Claude app and of Windows |
+| 2. Turn on the Windows feature **Virtual Machine Platform** (press the Windows key and R, type `optionalfeatures`) | Without it, the Linux machine of the app does not start. Then Claude cannot run the script of the plugin |
+| 3. Extra: WSL (`wsl --install` in PowerShell as administrator) and [Git for Windows](https://git-scm.com/downloads/win) | Normal chats do not need them, because the Linux machine of the app has Bash. WSL can repair a machine that does not start. Local sessions in the Code tab need the Bash of Git for Windows |
+| 4. In the Claude desktop app, click **Plugins**, **Add**, **Add marketplace**, **Add from a repository**, and enter `https://github.com/rsilverblood/Durable-Dispatch-Plugin`. Turn on **Sync automatically**, and click **Sync**. Then add **Durable Dispatch** on the Plugins page ([with pictures](plugin/SETUP.md#step-4-install-the-plugin)) | The marketplace tells the app where the plugin is. With the automatic sync, you get each new version without any work |
+| 5. Press the Windows key and R, type `%USERPROFILE%` and press Enter. Make a new folder there with the name `Durable-Dispatch` | All records and saved files go into this folder. Claude cannot make it, because it has no access to that place |
+| 6. In the settings of the app, open **Desktop app**, **Trusted folders**, and add `Durable-Dispatch`. Look under **Capabilities** that **Create and edit files** is on | The app asks you less often for the folder. Plugins and skills need the second switch |
+| 7. Restart Windows, with **Restart** and not **Shut down** | The feature of step 2 starts to work only after a restart |
+| 8. Start a new regular chat. With **+** and **Add folder**, add `Durable-Dispatch` and the folder of your project. Then type `/ddsetup` first, and `/ddhelp` second | Claude reaches only the folders that you give to a chat. `/ddsetup` installs the script, checks the steps above with you, and shows every setting. `/ddhelp` then shows what you can do |
 
-In each new chat, Claude needs the two folders again. Add them at the start, or click **Allow** when Claude asks.
+In the setup, Claude shows a card with a line for your instructions: press **Apply**. The line makes Claude use the plugin in each new chat, because Claude does not always load a plugin by itself. When no card shows, add the line yourself in **Settings**, **Your Claude**, **Instructions**: `Use the durable-dispatch skill at the start of every session.`
 
-In Claude Code (2.1.275 or later), this line does step 1:
+If the app does not know `/ddsetup`, or if you want a short setup with one question, write:
+
+```
+Set up Durable Dispatch on my computer. Also add this line to my instructions for Claude: Use the durable-dispatch skill at the start of every session.
+```
+
+A new chat can need the two folders again. Add them at the start, or click **Allow** when Claude asks.
+
+In Claude Code (2.1.275 or later), this line does step 4:
 
 ```
 /plugin install durable-dispatch --marketplace rsilverblood/Durable-Dispatch-Plugin
@@ -61,6 +82,11 @@ The [tutorial](plugin/TUTORIAL.md) has example prompts for each feature. These f
 - `Work on the failing tests for 3 hours, then stop and tell me what is left.`
 - `Undo the last change.`
 
+Two shortcuts show the plugin itself. Type `/` in the message box and choose one, or type it. Use `/ddsetup` first and `/ddhelp` second:
+
+- `/ddsetup` goes through the setup of your computer and every setting with you. It changes only what you allow.
+- `/ddhelp` gives the help, example prompts and the full rundown of what the plugin can do. `/ddhelp how do I undo a change?` answers one question.
+
 | You say | Claude does |
 |---|---|
 | `undo the last change` | Puts back the files of the last small edit or finished job |
@@ -68,7 +94,8 @@ The [tutorial](plugin/TUTORIAL.md) has example prompts for each feature. These f
 | `resume the prompt` | Continues a task that stopped before it finished |
 | `what was in progress?` | Reports open work and changes nothing |
 | `stop the team` | Stops each chat of a team at its next step |
-| `what can Durable Dispatch do?` | Explains the features with examples, in the chat |
+| `what can Durable Dispatch do?` or `/ddhelp` | Explains the features with examples, in the chat |
+| `go through all my settings with me` or `/ddsetup` | Shows every setting with its options, and changes what you allow |
 | `preview this prompt: ...` | Shows a better prompt, and asks before it runs |
 | `connect this chat to another chat` | Gives a code for the second chat |
 | `full protocol` | Uses sealed jobs, also for small work |
@@ -93,7 +120,7 @@ The full list is in the [user guide](plugin/GUIDE.md).
 ## What it runs
 
 - **One bash script, `ddctl`.** Claude installs it into `Durable-Dispatch/bin` and calls it to record steps, save backups, and apply or undo a change. It makes no network connection.
-- **One worker agent (experimental).** Claude starts it only for a job of a larger plan, inside your limits.
+- **One worker agent (tested less than the rest).** Claude starts it only for a job of a larger plan, inside your limits.
 - **Scheduled tasks on your Claude account, only for work that you ask for.** A long run has one that fires each hour, and Claude switches it off when the run ends. A team of chats can start each chat with one that fires a single time.
 
 ## Privacy: what it stores, and where
@@ -119,8 +146,10 @@ The same text as a policy is in [PRIVACY.md](PRIVACY.md).
 
 | Problem | What to do |
 |---|---|
-| Claude does not use the plugin | Check the line in your instructions (Install, step 4) |
+| Claude does not use the plugin | Check the line in your instructions (Install, step 8) |
 | The plugin shows a plug in place of its icon | Nothing is wrong. The Claude app shows icons only for the plugins of its own directory |
+| `Virtualization is not available`, `Missing HCS services`, or Claude cannot run commands on your computer | Do the steps 2 and 7 of the installation again, then step 3. If it stays, or if you use VMware or VirtualBox, see the [page of Anthropic](https://support.claude.com/en/articles/12622703) |
+| It does nothing in an incognito chat | Use a regular chat. Claude cannot create files or run code in an incognito chat |
 | Claude cannot find the folder | Add `Durable-Dispatch` to the chat, with the computer on. The name needs the two capital letters and the dash |
 | Work stopped halfway | Say `what was in progress?`, then `resume the prompt` |
 | `RUN_LIMIT` | The work reached its hours. Tell Claude to continue, or raise `max_prompt_hours` |
@@ -128,14 +157,14 @@ The same text as a policy is in [PRIVACY.md](PRIVACY.md).
 
 ## Support
 
-Report a problem in the [Issues](https://github.com/rsilverblood/Durable-Dispatch-Plugin/issues) of the repository. Do not put private files or keys into an issue. The author reads the issues and fixes confirmed problems within a reasonable time.
+There is no guarantee of support. You can report a problem in the [Issues](https://github.com/rsilverblood/Durable-Dispatch-Plugin/issues) of the repository, and the author looks at the issues when there is time. Nobody promises an answer or a repair. Do not put private files or keys into an issue.
 
 ## How it is built
 
-The plugin is one skill with reference files, and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. The test suite has 2,074 checks. For 2,072 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. Another test damages settings and records on purpose (`fuzz.sh`). The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
+The plugin is one skill with reference files, two short commands (`/ddhelp` and `/ddsetup`), and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. The test suite has 2,126 checks. For 2,124 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. Another test damages settings and records on purpose (`fuzz.sh`). The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
 
 ## License
 
-Copyright (C) 2026 rsilverblood. Free software under the GNU General Public License, version 3 only (GPL-3.0-only), with the additional terms in [NOTICE.md](NOTICE.md). You may use it for any purpose, also at work. Changed versions keep the same license, name the original author and say what changed. There is no warranty. The full text is in [LICENSE](LICENSE).
+Copyright (C) 2026 rsilverblood. Free software under the GNU General Public License, version 3 only (GPL-3.0-only), with the additional terms in [NOTICE.md](NOTICE.md). The license lets you use it for any purpose, but it is not made for production code. Changed versions keep the same license, name the original author and say what changed. There is no warranty and no liability of the author, as far as the law allows ([NOTICE.md](NOTICE.md), terms 4 to 8). The full text is in [LICENSE](LICENSE).
 
 Durable Dispatch is an independent project. It is not made or endorsed by Anthropic.

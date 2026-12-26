@@ -1,4 +1,4 @@
-Read this file in the resume check (`SKILL.md`, "Resume check") when `ddctl index <id>` prints one or more lines. It gives the action for each line, and the rules for open work of another chat.
+Read this file in the resume check (`references/records.md`, "Resume check") when `ddctl index <id>` prints one or more lines. It gives the action for each line, and the rules for open work of another chat.
 
 # Index lines and open work
 
@@ -7,19 +7,19 @@ A line that starts with `OPEN` lists one project's open jobs as `<job>=<STATE>`.
 | Line | Meaning and action |
 |---|---|
 | `OPEN` with `=INTERRUPTED` or `=APPLY_INTERRUPTED`, or `INTERRUPTED_TASK` | Work stopped and its lease ran out. Act on it only after a resume phrase or a question about open work (see "A new chat is new work"). The line ends with `resume: ASK` or `resume: TELL` (the setting `resume_prompt`). With `ASK`, ask the resume question below. With `TELL`, say it in one line. |
-| `HANDOFF_TASK` | A session finished its part and handed the task off. Desktop or linked session: offer to take it, then follow `references/protocol.md`, section 5. Unlinked session: one line. |
+| `HANDOFF_TASK` | A session finished its part and handed the task off. Desktop or linked session: offer to take it, then follow `references/protocol.md`, section 4. Unlinked session: one line. |
 | `YIELDED_JOB`, `OPEN` with `=YIELDED`, or `YIELDED_TASK` | A planned stop: an agent in a cloud workspace reached a time limit and left a handoff package. It is not an interruption, so do not ask the resume question. The coordinator that started the work continues it at once (`references/limits.md`, "Time limits"). In another chat, it is open work of this project: obey "A new chat is new work". |
 | `WAITING_JOB`, `OPEN` with `=WAITING`, or `WAITING_TASK` | A planned stop that waits for the prerequisites on the line. Do not take it before they are met: ddctl refuses `claim` and `task take` while a prerequisite that it can check (`--after-job`, `--after-time`) is not met. "ddctl cannot check this wait" means that ddctl allows the take, and you check the wait yourself before you continue. When ddctl can see that the prerequisites are met, the line becomes `YIELDED`. |
-| `OPEN` with `=SUBMITTED` | Desktop or linked session: offer to validate and apply it, then follow `references/protocol.md`, section 5. Unlinked session: one line. One line can cover a job and its `HANDOFF_TASK`. |
+| `OPEN` with `=SUBMITTED` | Desktop or linked session: offer to validate and apply it, then follow `references/protocol.md`, section 4. Unlinked session: one line. One line can cover a job and its `HANDOFF_TASK`. |
 | `OPEN` with `=PAUSED`, or `PAUSED_TASK` | The user paused it. Say so in one line. Resume only when asked. |
 | `OPEN` with `=FAILED`, `=BLOCKED` or `=NEEDS_REVISION` | One line each, with the reason from the job. |
-| `OPEN` with `=OPEN` | A ticket that no session started. Desktop or linked session: offer to do the job (`references/protocol.md`, section 4), then apply it. Unlinked session: one line. |
+| `OPEN` with `=OPEN` | A ticket that no session started. Desktop or linked session: offer to do the job (`references/protocol.md` and `references/worker.md`), then apply it. Unlinked session: one line. |
 | `OPEN` with `=IN_PROGRESS` or `=APPLYING` | Another session holds a valid lease on the job. Do not touch it. Say so in one line. |
 | `OPEN` with `=UNKNOWN` | A job folder with no good ticket. Say so in one line, and do not use it. |
 | `TASK ... active` | Another session holds a valid lease on it. Do not touch it. |
 | `STALE` | Open work had no step for some days. The line gives each age, for example `task=5d`. Tell the user the age. Ask the resume question before you change a file for this work, also after a resume phrase. Before you resume, check that the request and the files are still current. |
-| `PURGE_ASK` | The records passed `size_warn`, and some are older than `auto_purge_days`. Ask with AskUserQuestion: "The records of <project> are <size>, over your limit of <limit>. Purge archived jobs and restore points older than <days> days?" The options are "Yes", "No", "Stop asking for 3 days" and "Stop asking for 14 days". For Yes, purge as `references/protocol.md`, section 8, says. For a stop answer, run `ddctl purge <id> --stop-asking 3` or `14`. For No, do nothing. |
-| `PURGE` | `enable_auto_purge: enable`. Purge as `references/protocol.md`, section 8, says, and report in one line. |
+| `PURGE_ASK` | The records passed `size_warn`, and some are older than `auto_purge_days`. Ask with AskUserQuestion: "The records of <project> are <size>, over your limit of <limit>. Purge archived jobs and restore points older than <days> days?" The options are "Yes", "No", "Stop asking for 3 days" and "Stop asking for 14 days". For Yes, purge as `references/archive.md` says. For a stop answer, run `ddctl purge <id> --stop-asking 3` or `14`. For No, do nothing. |
+| `PURGE` | `enable_auto_purge: enable`. Purge as `references/archive.md` says, and report in one line. |
 | `SIZE` | The records passed `size_warn`, but a purge does not help or does not run. Tell the user in one line, with the reason on the line. |
 | `STILL_OVER` (after a purge) | Tell the user in one line: the records are still over the limit, because the rest is newer than `auto_purge_days`. |
 | `RUN` | A continuous run is on: its hours, its end time and its scheduled task. Report it in one line. A run that an agent holds goes on by itself (`references/long-runs.md`). |
@@ -43,7 +43,7 @@ A line that starts with `OPEN` lists one project's open jobs as `<job>=<STATE>`.
 - "Investigate the interruption": what finished, what is missing, and the safest next step.
 - "Leave it for now".
 
-For a "Resume" answer, follow `references/protocol.md`, section 6. For "Investigate the interruption", follow its section 7, and change no file. The files show that work stopped early, not who or what stopped it. Only a pause that the user asked for is recorded as a user stop.
+For a "Resume" answer, follow `references/recover.md`. For "Investigate the interruption", follow its part of that name, and change no file. The files show that work stopped early, not who or what stopped it. Only a pause that the user asked for is recorded as a user stop.
 
 ## A new project, and MISMATCH
 

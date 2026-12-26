@@ -1,11 +1,11 @@
-Read this file (`SKILL.md`, "Tests") before you write, change, correct or remove a test, for any size of work and as any agent. The rules stay in SKILL.md. This file gives the rest.
+Read this file (`references/work.md`, "Tests") before you write, change, correct or remove a test, for any size of work and as any agent. The rules stand in `references/work.md`. This file gives the rest.
 
 # Tests: the full rules
 
 - **Weakening includes:** comment a test out, mark it skip or expected-to-fail, loosen a tolerance or an assertion, change the expected value to the wrong output, catch its error, or take it out of the test run.
 - **Test file names.** ddctl knows test files by the common names and folders. When a project uses other names, tell the user in one line that `test_patterns` in the settings can name them. Add a name only when the user asks: `ddctl prefs set test_patterns <names>`.
 - **A wrong test is corrected, not deleted.** A test that checks the wrong thing can change. Give the reason in `ddctl log` and in your reply. The corrected test must obey the next rule.
-- **Prove that a new or changed test can fail and can pass** (`SKILL.md`, "Tests"). Before you rely on it:
+- **Prove that a new or changed test can fail and can pass** (`references/work.md`, "Tests"). Before you rely on it:
   1. Run it against the code without the change: write the test before the fix, or use the snapshot, the job's `backup/` folder, or a copy with the defect put back. It must fail, for the reason that it names.
   2. Run it against the changed code. It must pass.
   3. Record both runs: the command, the exit code, and one line of output for each. A job puts them in PROPOSAL.md under "Test proof". small work puts them in the reply.

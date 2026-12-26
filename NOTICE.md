@@ -38,3 +38,40 @@ Additional terms under section 7 of the GNU General Public License
 3. Changed versions (section 7(c)). Do not present a changed version
    as the original work of rsilverblood. In the README.md of each changed
    version, state that it is changed, who changed it, and when.
+
+4. No warranty (section 7(a), in addition to sections 15 and 16). Durable
+   Dispatch is EXPERIMENTAL. It is NOT made, tested or meant for production
+   code, or for any use in which a fault can harm a person, a business or
+   data. It is provided "AS IS" and "AS AVAILABLE", with all faults, and
+   WITHOUT WARRANTY OF ANY KIND, express or implied. This includes the
+   implied warranties of merchantability, fitness for a particular purpose,
+   title and non-infringement, and each warranty that it works without an
+   error or an interruption, that it saves or restores data, or that its
+   records, its tests or the work of Claude are correct.
+
+5. No support (section 7(a)). There is NO promise and NO guarantee of
+   support, of an answer, of a repair, of an update, or that the program
+   stays available or works with a later version of another program.
+
+6. Limit of liability and waiver (section 7(a), in addition to section 16).
+   To the greatest extent that the law allows, the author, each copyright
+   holder and each contributor is NOT LIABLE to you or to anyone else for
+   any claim, damage, loss or cost that comes from Durable Dispatch, from
+   its use, or from the fact that it cannot be used. This includes direct,
+   indirect, special, incidental, exemplary, punitive and consequential
+   damages, lost or damaged data, files or code, lost profit or work time,
+   an interruption of business, and the cost or the usage of a Claude plan
+   or of another service. It counts for each legal ground, also contract,
+   tort (including negligence) and strict liability, and also when somebody
+   was told that such a damage is possible. To the same extent, you waive
+   such claims against them.
+
+7. Your part. You use Durable Dispatch at your own risk. Before you use it,
+   make your own backup of all data that you cannot afford to lose, in a
+   place that this program and Claude do not change. The undo and the
+   restore points of this program do not replace a backup.
+
+8. Limits by law. Where the law does not allow a part of the terms 4 to 7,
+   that part counts only as far as the law allows, and all other parts stay
+   in force. Nothing here takes away a right that the license gives you, or
+   limits a liability that the law does not let anybody limit.

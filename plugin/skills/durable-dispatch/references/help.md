@@ -1,29 +1,32 @@
-Read this file for the first reply of a chat, when the user asks for help with Durable Dispatch or what it can do, and when the user asks for a preview of a prompt.
+Read this file when the user asks for help with Durable Dispatch or what it can do, for a preview of a prompt, and for the second line of a first reply.
 
 # Help, and the preview of a prompt
 
 ## The first reply of a chat
 
-With `help_line=true` (`ddctl route` prints it), end your first reply of each chat with these lines, one time, in the language of the user:
+`SKILL.md`, "Always", has the line that ends the first reply. Add this second line only when the user's instructions for Claude, as you see them in this chat, do not start the skill:
 
-> Durable Dispatch is on. Ask "What can Durable Dispatch do?" for examples, or say "Preview this prompt: ..." before a large request.
+> To use it in every chat, add this to Settings, Your Claude, Instructions: `Use the durable-dispatch skill at the start of every session.` Say "Add the line for me" and I propose it.
 
-Add this line only when the user's instructions for Claude, as you see them in this chat, do not start the skill:
-
-> To use it in every chat, add this to Settings, Instructions for Claude: `Use the durable-dispatch skill at the start of every session.` Say "Add the line for me" and I propose it.
-
-When the user says yes to that, use `propose_setting_change` (`references/app-facts.md`). A line that you added in this chat counts as there. `help_line=false`, or a setup that did not finish: write neither line. Write none in a scheduled run, as a worker, in a chat of a team, or below a dialog.
+When the user says yes to that, use `propose_setting_change` (`references/app-facts.md`). A line that you added in this chat counts as there. With `help_line=false`, or after a setup that did not finish, write neither line.
 
 ## The user asks for help
 
 Teach in the chat. Do not send the user to a file.
 1. Answer the question first when it is one question ("How do I undo?"): the words to say, what then happens, and the limit that matters.
-2. For "What can you do?", give one short table: what the user wants, an example prompt, and what it costs (nothing, a little, or a lot). Write each example for the project that is open in this chat, with its real file names. With no project, use an invented shop website. Take the rows from this list, at most 8 at one time: undo a change, resume work, a long run, a choice with priorities, a team of chats, Turbo Mode, connect two chats, a permission between projects, a deliberate fault for a test, the settings, the preview.
+2. For "What can you do?", give one short table: what the user wants, an example prompt, and what it costs (low, medium, or high). Write each example for the project that is open in this chat, with its real file names. With no project, use an invented shop website. Take the rows from this list, at most 8 at one time: undo a change, resume work, a long run, a choice with priorities, a team of chats, Turbo Mode, connect two chats, a permission between projects, a deliberate fault for a test, the settings, the preview.
 3. Put the usage warning into the answer when a long run, agents, a team or Turbo is in it: they can raise the usage dramatically, and they do not suit every project.
-4. End with one question: which one shall we try? When the user picks one, explain it in at most 10 lines, then offer to do it now: on the real work, or on a small invented file in a new folder `durable-dispatch-demo` inside the connected project folder. Delete nothing after the demo: name the folder.
-5. For a full tour, use `TUTORIAL.md`, one part for each reply.
+4. End with the two shortcuts (`/ddhelp <question>`, and `/ddsetup` for all settings) and one question: which one shall we try? When the user picks one, explain it in at most 10 lines, then offer to do it now: on the real work, or on a small invented file in a new folder `durable-dispatch-demo` inside the connected project folder. Delete nothing after the demo: name the folder.
+5. **For everything at one time** (`/ddhelp`, "the full rundown", "help and example prompts"), leave out the limit of 8 rows. Say in two lines what the plugin is for. Then write one table for each group, with an example prompt (with the real file names of step 2), the cost and the limit in each row. `TUTORIAL.md` (in the folder of the plugin) has the prompts, and the title of each part has its cost (low, medium, high).
+   - Safety: undo, tests that tell the truth, a deliberate fault for a test, checked file transfers (nothing to say for it: it is always on).
+   - Going on later: resume, what is open, connect two chats, a permission between projects.
+   - Larger work: a long run, agents, a team of chats, Turbo Mode.
+   - Choices: the priorities, the preview of a prompt, the settings.
 
-Say only what the plugin does. When you are not sure, look into the reference file. Say the limits in the same answer: Claude can miss a rule, a chat that is idle does not wake up, and the computer must be on.
+   Then the phrases `full protocol`, `no protocol` and `stop the team`, and the limits (below). End with step 4.
+6. For a full tour, use `TUTORIAL.md`, one part for each reply.
+
+Say only what the plugin does. When you are not sure, look into the reference file. Say the limits in the same answer: the plugin is experimental and no backup, Claude can miss a rule, a chat that is idle does not wake up, and the computer must be on.
 
 ## A preview of a prompt
 

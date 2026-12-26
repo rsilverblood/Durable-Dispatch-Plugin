@@ -17,7 +17,7 @@ This part is for each session in a cloud workspace that runs commands on the com
      - In the reply (in an unattended run, with `SendUserMessage`), give the project id, the job name, and the folder for the files: `Durable-Dispatch/projects/<id>/jobs/<job>/`, with the changed files under `files/`. Give the next step: when the computer is on, the user says "resume the handoff" in this chat. The user can also put the files into that folder and say it in a new chat with the folders connected.
      - If the computer never answered in this session, no job exists and you did not read the files. Send nothing, and do not guess file content. Say that the work is not started, and ask the user to send the request again when the computer is on.
      - When the desktop is back, a cloud session saves the files with `device_commit_files`. Then it seals the job (`references/worker.md`, step 8), or checks a sealed job with `ddctl accept`. A session that finds the files in the job folder finishes the job as an INTERRUPTED job (`references/recover.md`).
-- If the desktop is online but Durable-Dispatch is not connected, find or create it as `SKILL.md`, "Resume check" says.
+- If the desktop is online but Durable-Dispatch is not connected, find or create it as `references/records.md`, "Resume check" says.
 
 ## Work that is only in the cloud workspace
 

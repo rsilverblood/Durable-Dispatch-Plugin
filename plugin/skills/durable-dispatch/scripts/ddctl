@@ -12,7 +12,7 @@
 #   - numbers read from files are checked before use, so file text never runs as code.
 # The functions stand in the order in which commands need them (order.py). bash reads the file from the top, so the most frequent commands run and end
 # before bash reads the rest: see "early exit". selfcheck.sh proves that no command ends before a function that it can reach.
-DDCTL_VERSION=1.25.1
+DDCTL_VERSION=1.25.2
 set -u
 export LC_ALL=C
 unset CDPATH
@@ -90,7 +90,7 @@ last_line(){ rows "$1"; LAST=""; [ "${#ROW[@]}" = 0 ] || LAST="${ROW[${#ROW[@]}-
 field_set(){ # field_set FILE "Name: " -> FIELD: the rest of the first line that starts with that text
   FIELD=""; rows "$1"; local l; for l in ${ROW[@]+"${ROW[@]}"}; do case "$l" in "$2"*) FIELD="${l:${#2}}"; return 0;; esac; done; }
 is_num(){ case "$1" in ''|*[!0-9]*|0?*) return 1;; esac; [ "${#1}" -le 12 ]; }   # no leading zero: the shell would read it as octal
-flat_set(){ FLAT="$1"; case "$1" in *[$'\n\r']*) FLAT="${FLAT//$'\n'/ }"; FLAT="${FLAT//$'\r'/ }";; esac; }   # flat_set TEXT -> FLAT: the text in one line
+flat_set(){ FLAT="$1"; case "$1" in *[[:cntrl:]]*) FLAT="${FLAT//[[:cntrl:]]/ }";; esac; }   # flat_set TEXT -> FLAT: the text in one line, with no control character (such as the codes that color or move the text of a terminal)
 flat(){ flat_set "$1"; printf '%s' "$FLAT"; }
 crashpoint(){ if [ "${DD_CRASH_AT:-}" = "$1" ]; then echo "ddctl: simulated crash at $1" >&2; exit 99; fi; }
 is_hex32(){ case "$1" in ''|*[!0-9a-f]*) return 1;; esac; [ "${#1}" -eq 32 ]; }
@@ -393,7 +393,7 @@ cmd_ticket(){ # ticket PID JOB [--goal T] [--scope T] [--done T] [--venue V] [--
   TOK_STATE=ok; case "$issuer" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) ;; *) tokens_state "$issuer" quick
     [ "$TOK_STATE" != stop ] || die "refusing: the workers of chat session $issuer used $TOK_USED tokens, at or above worker_token_limit $TOK_LIMIT, and exceed_worker_token_limit is stop. Nothing was written";; esac
   mkd "$d"; n="$(cmd_nonce)"
-  tf(){ case "$2" in *$'\n'*|*$'\r'*) printf '%s: ' "$1"; printf '%s\n' "$2" | tr -d '\r' | sed '2,$s/^/  /';; *) printf '%s: %s\n' "$1" "$2";; esac; }   # later lines of a field are indented, so they never read as a field
+  tf(){ case "$2" in *[[:cntrl:]]*) printf '%s: ' "$1"; printf '%s\n' "$2" | tr -d '\001-\010\013-\037\177' | sed '2,$s/^/  /';; *) printf '%s: %s\n' "$1" "$2";; esac; }   # later lines of a field are indented, so they never read as a field. Control characters other than the tab and the line end go away
   { echo "# Ticket $job"; echo "Nonce: $n"; tf Issued "$(stamp) by $(flat "$issuer")"; echo "Issued-epoch: $(now)"; tf Goal "$goal"; tf Scope "$scope"
     tf "Done when" "$dn"; echo "Venue: $venue"; tf Model "$(flat "$model")"; tf "Depends on" "$(flat "$deps")"; tf Parent "$(flat "$parent")"; echo "Supersedes: $sup"; [ -z "$est" ] || echo "Estimate: $est minutes"; [ -z "$from" ] || echo "From project: $from"
     printf '%s' "$tdel" | while IFS= read -r tp; do [ -n "$tp" ] && echo "Test delete allowed: $tp"; done; } | excl_write "$d/TICKET.md" || die "ticket exists; tickets are write-once: $job"
@@ -484,8 +484,8 @@ cmd_claim(){ # claim PID JOB HOLDER MINUTES [--force --reason "WHY"]
     auto_event FORCED_CLAIM project="$pid" holder="$who" job="$job"; fi
   echo "CLAIMED $job by $who for $mins min"
   # A worker chat of a live team has other work now, so its title no longer fits (the user, 2026-12-26). The main chat, a helper of a chat and a claim of the same job again get no line
-  if [ -z "$live" ] && [ "${TST:-none}" = live ] && [ "$who" != "$TMASTER" ] && team_in "$pid" "$who"; then field_set "$d/TICKET.md" "Goal: "; h="${FIELD:0:100}"; field_set "$d/TICKET.md" "Scope: "
-    echo "NEW_WORK: this chat now does: $h (files: ${FIELD:0:100}). Give the chat a title that says so, or tell the user in one message (references/team-chat.md, \"Show what you do\")"; fi
+  if [ -z "$live" ] && [ "${TST:-none}" = live ] && [ "$who" != "$TMASTER" ] && team_in "$pid" "$who"; then field_set "$d/TICKET.md" "Goal: "; flat_set "$FIELD"; h="$FLAT"; [ "${#h}" -le 100 ] || { h="${h:0:100}"; h="${h% *} ..."; }; field_set "$d/TICKET.md" "Scope: "; flat_set "$FIELD"; [ "${#FLAT}" -le 100 ] || { FLAT="${FLAT:0:100}"; FLAT="${FLAT% *} ..."; }
+    echo "NEW_WORK: this chat now does: $h (files: $FLAT). Give the chat a title that says so, or tell the user in one message (references/team-chat.md, \"Show what you do\")"; fi
   mins_since "$LT"; case "$pst" in   # evidence: a session goes on with work that another run left
     INTERRUPTED|APPLY_INTERRUPTED) auto_event INTERRUPTION_RESUMED project="$pid" job="$job" holder="$who" idle_min="$MS"; result_due INTERRUPTION_RESUMED;;
     YIELDED|WAITING) auto_event YIELD_CONTINUED project="$pid" job="$job" holder="$who" wait_min="$MS";; esac
@@ -831,13 +831,13 @@ cmd_task(){ # task PID start HOLDER MIN TEXT | take HOLDER MIN [--new-prompt|--c
   esac
 }
 team_read(){ # team_read PID -> TST (none, live, stopped, ended), TWHY, TMASTER, TSTART, TMIN (its minutes), TCHATS, TSTARTS, TSIL (the silence that stops it, in minutes), TBEAT. One read, and no process start
-  local d="$ROOT/projects/$1/team" w a b c h n s z; TST=none; TWHY=""; TMASTER=""; TSTART=0; TMIN=0; TSIL=0; TCHATS=0; TSTARTS=0; TBEAT=0; [ -f "$d/TEAM" ] || return 0
+  local d="$ROOT/projects/$1/team" w a b c h n s z; TST=none; TWHY=""; TMASTER=""; TSTART=0; TMIN=0; TSIL=0; TCHATS=0; TSTARTS=0; TBEAT=0; [ -f "$d/TEAM" ] || return 0; local bad=""
   while read -r w a b c n s z || [ -n "$w" ]; do case "$w" in
-    start) TST=live; TSTART="$(( 10#0${a//[!0-9]/} ))"; TMASTER="$b"; TMIN="${c#minutes=}"; TCHATS="${n#chats=}"; TSTARTS="${s#starts=}"; TSIL="${z#silence=}"; TWHY="";;
+    start) TST=live; a="${a%$'\r'}"; bad=""; is_num "$a" || { bad=1; a=0; }; TSTART="$a"; TMASTER="$b"; TMIN="${c#minutes=}"; TCHATS="${n#chats=}"; TSTARTS="${s#starts=}"; TSIL="${z#silence=}"; TWHY="";;
     stop) [ "$TST" != live ] || { TST=stopped; TWHY="$b stopped the team: $c $n $s $z"; TWHY="${TWHY%"${TWHY##*[![:space:]]}"}"; };;
     end) TST=ended; TWHY="the master ended the team";; esac; done < "$d/TEAM"
   [ "$TST" = live ] || return 0; now_set
-  is_num "$TMIN" && is_num "$TCHATS" && is_num "$TSTARTS" && is_num "$TSIL" && [ "$TCHATS" -le "$TEAM_LIMIT" ] || { TST=stopped; TWHY="the TEAM file is damaged"; return 0; }
+  [ -z "$bad" ] && is_num "$TMIN" && is_num "$TCHATS" && is_num "$TSTARTS" && is_num "$TSIL" && [ "$TCHATS" -le "$TEAM_LIMIT" ] || { TST=stopped; TWHY="the TEAM file is damaged"; return 0; }
   # The master writes BEAT in place, so a read at that moment can find it empty. An empty BEAT is read again for 1 second before it means stop
   for h in 1 2 3 4 5 6; do TBEAT=""; [ ! -f "$d/BEAT" ] || read -r TBEAT < "$d/BEAT" || :; is_num "${TBEAT:-}" && break; TBEAT=0; [ "$h" = 6 ] || sleep 0.2; done
   if [ "$TNOW" -ge $((TSTART + TMIN * 60)) ]; then TST=stopped; TWHY="the team reached its $TMIN minutes"
@@ -845,16 +845,20 @@ team_read(){ # team_read PID -> TST (none, live, stopped, ended), TWHY, TMASTER,
 team_beat(){ # team_beat PID [now]: a sign of life of the master, at most one each TEAM_BEAT seconds
   local f="$ROOT/projects/$1/team/BEAT"; [ -n "${2:-}" ] || [ $((TNOW - TBEAT)) -ge "$TEAM_BEAT" ] || return 0
   in_root "$f" && { printf '%s\n' "$TNOW" > "$f"; } 2>/dev/null || :; TBEAT="$TNOW"; }
-team_in(){ # team_in PID CHAT: 0 when this chat is in the team now
-  local w="" a l="" f="$ROOT/projects/$1/team/chats/$2/JOINED"; [ -f "$f" ] || return 1; while read -r w a; do l="$w $a"; done < "$f"
-  case "$l" in "J "*) is_num "${l#J }" && [ "${l#J }" -ge "$TSTART" ];; *) return 1;; esac; }
+joined_set(){ # joined_set PID CHAT: reads JOINED, the record of a chat in a team. JOW (J, L or D, "?" for a damaged line), JOT and JOX: the last line. JOJ: the time of the last J line. JON: the joins since TSTART. JOD=1: a line is damaged (a time with less than 10 digits was cut off)
+  local l w a; JOW=""; JOT=0; JOX=""; JOJ=0; JON=0; JOD=0; rows "$ROOT/projects/$1/team/chats/$2/JOINED"
+  for l in ${ROW[@]+"${ROW[@]}"}; do l="${l%$'\r'}"; w="${l%% *}"; a="${l#* }"; JOX=""; case "$a" in *" "*) JOX="${a#* }"; a="${a%% *}";; esac
+    case "$w" in J|L|D) if is_num "$a" && [ "${#a}" -ge 10 ]; then JOW="$w"; JOT="$a"; [ "$w" != J ] || { JOJ="$a"; [ "$a" -lt "$TSTART" ] || JON=$((JON+1)); }; continue; fi;; esac; JOW="?"; JOT=0; JOD=1; JON=$((JON+1)); done; }
+team_in(){ joined_set "$1" "$2"; [ "$JOW" = J ] && [ "$JOT" -ge "$TSTART" ]; }   # team_in PID CHAT: 0 when this chat is in the team now
 team_of(){ # team_of PID HOLDER: 0 for the master, for a chat of the team, and for a worker of one of them (its name is CHAT.LABEL)
   local h="$2"; while :; do if [ "$h" = "$TMASTER" ] || team_in "$1" "$h"; then return 0; fi; case "$h" in *.*) h="${h%.*}";; *) return 1;; esac; done; }
 main_only(){ # main_only HOLDER WHAT: only a main chat makes other chats (the user, 2026-12-26). Refused for each chat that came into a team that has not ended, on each project, also after leave, dismiss or a stop, and for its helpers (CHAT.LABEL)
-  local h="$1" f p w a l; while :; do for f in "$ROOT"/projects/*/team/chats/"$h"/JOINED; do [ -f "$f" ] || continue; p="${f#"$ROOT/projects/"}"; p="${p%%/*}"; team_read "$p"; case "$TST" in live|stopped) ;; *) continue;; esac
+  # A damaged or half-written record gives no right: then ddctl cannot see that this is a main chat, so it refuses (found by fuzz.sh, 2026-12-26)
+  local h="$1" f p x; while :; do for f in "$ROOT"/projects/*/team/chats/"$h"/JOINED; do [ -f "$f" ] || continue; p="${f#"$ROOT/projects/"}"; p="${p%%/*}"; team_read "$p"; [ "$TST" != ended ] || continue
       [ "$TST" = live ] || [ "$(lease_holder "$ROOT/projects/$p/TASK.LEASE")" != "$1" ] || continue   # after a stop, the user made this chat the main chat (task take --new-prompt)
-      l=0; while read -r w a; do [ "$w" != J ] || l="$a"; done < "$f"; is_num "$l" && [ "$l" -ge "$TSTART" ] || continue
-      echo "ddctl: only a main chat starts other chats. $1 is a worker chat of the team of project $p, so $2 is refused. $(if [ "$TST" = live ]; then echo "Send the wish to the main chat: ddctl team $p say master \"TEXT\" --holder $h"; else echo "That team stopped, so start nothing, and end your turn. A main chat that has the same name by chance takes another name for --holder"; fi)" >&2; exit 4; done
+      joined_set "$p" "$h"; x="Send the wish to the main chat: ddctl team $p say master \"TEXT\" --holder $h"; [ "$TST" = live ] || x="That team stopped, so start nothing, and end your turn. A main chat that has the same name by chance takes another name for --holder"
+      if [ "$TST" = none ] || [ "$JOD" = 1 ] || [ "$JOJ" = 0 ]; then x="The record of this chat or of the team is damaged, so ddctl takes the careful answer. A main chat takes another name for --holder"; elif [ "$JOJ" -lt "$TSTART" ]; then continue; fi
+      echo "ddctl: only a main chat starts other chats. $1 is a worker chat of the team of project $p, so $2 is refused. $x" >&2; exit 4; done
     case "$h" in *.*) h="${h%.*}";; *) return 0;; esac; done; }
 team_note(){ # team_note PID: part of signals. The master gives a sign of life. A chat of a stopped team gets TEAM_STOP, and the return code is 7
   [ -f "$ROOT/projects/$1/team/TEAM" ] || return 0; team_read "$1"
@@ -983,7 +987,7 @@ case " $* " in *" --boot "*) BA=(); BF=""; while [ $# -gt 0 ]; do case "$1" in
 # early exit 1: bash reads no further for these commands
 case "$CMD" in log|timer|step|task|claim|progress|wait|checkpoint|ticket|route) run_cmd "$@"; exit;; esac
 case "$CMD" in help|-h|--help) cat <<'HELP'
-ddctl 1.25.1: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
+ddctl 1.25.2: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
 Exit codes: 0 done, 1 rejected, 2 refused or bad input, 3 wrong project folder, 4 held by
 another session, 5 conflict, 6 drift, 7 a time limit is reached (timer). While a lease is valid, only its holder can change the
 task or job: add --holder H (the name from "task start" or "claim") to the commands marked +H.
@@ -1096,8 +1100,8 @@ bytes_of(){ # bytes_of SIZE [DEFAULT]: 500MB, 1.5 GB or 200 -> bytes. A size tha
   case "$u" in ''|[bB]) m=1;; [kK]|[kK][bB]) m=1024;; [mM]|[mM][bB]) m=1048576;; [gG]|[gG][bB]) m=1073741824;; *) echo "$k"; return;; esac
   f="${f}000"; f="${f:0:3}"; n=$((10#$n * m + 10#$f * m / 1000)); if [ "$n" -gt 0 ]; then echo "$n"; else echo "$k"; fi
 }
-human(){ awk -v b="$1" 'BEGIN{ if (b>=1073741824) printf "%.1f GB", b/1073741824; else if (b>=1048576) printf "%.1f MB", b/1048576; else printf "%d KB", b/1024 }'; }
-dir_bytes(){ local k; k="$(du -sk "$1" 2>/dev/null | cut -f1)"; echo $(( ${k:-0} * 1024 )); }
+human(){ if is_num "$1" && [ "$1" -lt 1048576 ]; then echo "$(( $1 / 1024 )) KB"; return 0; fi; awk -v b="$1" 'BEGIN{ if (b>=1073741824) printf "%.1f GB", b/1073741824; else if (b>=1048576) printf "%.1f MB", b/1048576; else printf "%d KB", b/1024 }'; }
+dir_bytes(){ local k; k="$(du -sk "$1" 2>/dev/null)"; k="${k%%[!0-9]*}"; echo $(( ${k:-0} * 1024 )); }
 # The measure of dir_bytes opens every file of the records. On some computers that takes 3 seconds for 400 files. So index
 # keeps the size of a project for 24 hours in SIZE.CACHE ("bytes time"). usage and purge measure again and write it.
 size_put(){ printf '%s %s\n' "$2" "$3" | atomic_write "${1%/}/SIZE.CACHE" 2>/dev/null || :; }   # size_put PROJECT_DIR BYTES NOW
@@ -1149,7 +1153,7 @@ secret_in(){ # the same for a text on the standard input
     -e 'xox[abprs]-[A-Za-z0-9-]{10,}' -e 'AIza[0-9A-Za-z_-]{35}' -e '([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Tt][Oo][Kk][Ee][Nn]|[Kk][Ee][Yy])["'"'"']?[[:space:]]*[:=][[:space:]]*[^[:space:]]{16,}'; }
 nonce_of(){ nonce_set "$1" && echo "$NONCE"; }   # prints the nonce
 archived_at(){ # archived_at JOBDIR -> when the job was archived, or the best record of when it ended
-  local t; t="$(num "$(cat "$1/ARCHIVED_AT" 2>/dev/null)")"
+  local t=""; [ ! -f "$1/ARCHIVED_AT" ] || { read -r t < "$1/ARCHIVED_AT"; } 2>/dev/null; is_num "$t" || t=0
   [ "$t" -gt 0 ] || t="$(num "$(tail -n 1 "$1/RESULT.md" 2>/dev/null | sed -n 's/.* finished=\([0-9]*\).*/\1/p')")"
   [ "$t" -gt 0 ] || t="$(num "$(sed -n 's/^Issued-epoch: //p' "$1/TICKET.md" 2>/dev/null | head -n1)")"
   [ "$t" -gt 0 ] || t="$(now)"; echo "$t"
@@ -1410,7 +1414,7 @@ What it does: says when the plugin starts for a task that changes files.
 Options:
   conditions: only for large work (above route_min_tool_calls or route_min_files), for a resume or a
     handoff, for the words "full protocol", for a file transfer from a cloud workspace to this computer,
-    and when linked_apply is not auto. Small work gets no task record and no restore point.
+    and when linked_apply is not auto. Small work gets a restore point (Undo works), and no other records.
   always: for each task that changes a file, also for small work.
 Default: conditions. Example: route: always
 @route_min_tool_calls 10 int:1:1000 signaled
@@ -1757,7 +1761,7 @@ index_one(){ # index_one PROJECT_HANDOFF_DIR/ : the index lines of one project
     cnt=0
     for j in "$pd"archive/*/*/; do [ -d "$j" ] || continue; case "$j" in *.purging/) cnt=$((cnt+1)); continue;; esac
       at="$(archived_at "${j%/}")"; [ $((t - at)) -ge $((days * 86400)) ] && cnt=$((cnt+1)); done
-    for j in "$pd"snapshots/*/; do [ -d "$j" ] || continue; snap_due "${pd%/}" "${j%/}" "$days" "$t" && cnt=$((cnt+1)); done
+    for j in "$pd"snapshots/*/; do [ -d "$j" ] || continue; snap_due "$pd" "${j%/}" "$days" "$t" && cnt=$((cnt+1)); done
     if [ "$cnt" -eq 0 ]; then echo "SIZE $pid: $msg. Nothing is older than $days days, so a purge does not help"; return 0; fi
     case "$ep" in
       enable) echo "PURGE $pid: $msg. $cnt archived jobs or snapshots are older than $days days";;
@@ -2153,8 +2157,7 @@ cmd_fault(){ # fault PID|- add PROJECT_DIR|- FILE --from "TEXT" --to "TEXT" | --
       csv_set "$3"; row="${row#*,OPEN,}"; row="${row#*,}"; row="${row#*,}"; row="${row#*,}"; [ -e "$reg" ] || printf '\xef\xbb\xbfid,status,time_utc,chat_session,holder,project,line,file_sha256,copy_sha256,file,copy,old_text,new_text,why,purpose,result\n' | excl_write "$reg" || die "the record cannot be written"; append_line "$reg" "$id,REMOVED,$(stamp),$chat,$HOLDER,${row%,\"\"},$CSV"; [ "$pid" = - ] || append_line "$ROOT/projects/$pid/LOG.md" "$(stamp) FAULT_REMOVED $id by $HOLDER: $(flat "$3")"; csv_xlsx "$book" "$reg" || echo "ddctl: note: $book was not updated. Is it open in another program?" >&2; faults_merge "$pid" || :; echo "FAULT_REMOVED $id";;
     *) die "usage: ddctl fault PID|- add | done | show | merge (ddctl help)";; esac; }
 team_out(){ # team_out PID CHAT -> TOUT: why the main chat dismissed this chat, or empty
-  local w a x l=""; TOUT=""; [ -f "$ROOT/projects/$1/team/chats/$2/JOINED" ] || return 1; while read -r w a x; do l="$w $a $x"; done < "$ROOT/projects/$1/team/chats/$2/JOINED"
-  case "$l" in "D "*) l="${l#D }"; a="${l%% *}"; is_num "$a" && [ "$a" -ge "$TSTART" ] || return 1; TOUT="${l#* }"; return 0;; esac; return 1; }
+  TOUT=""; joined_set "$1" "$2"; [ "$JOW" = D ] && [ "$JOT" -ge "$TSTART" ] || return 1; TOUT="$JOX"; }
 team_size(){ # team_size PID: one line for the main chat when the team is too large or too small for the rest of the plan (the user, 2026-12-26). The same line comes one time
   local pid="$1" d="$ROOT/projects/$1/team" x h n=0 b=0 idle="" u i who=" " l="" last=""; for x in "$d"/chats/*/; do x="${x%/}"; h="${x##*/}"; [ "$h" != "$TMASTER" ] && team_in "$pid" "$h" || continue; n=$((n+1)); who="$who$h "; done
   for x in "$ROOT/projects/$pid"/jobs/*/LEASE; do [ -f "$x" ] && lease_held "$x" || continue; x="${x%/LEASE}"; [ ! -f "$x/MANIFEST.txt" ] || continue; h="$LRH"; while :; do case "$who" in *" $h "*) case " $l " in *" $h "*) ;; *) l="$l $h"; b=$((b+1));; esac; break;; esac; case "$h" in *.*) h="${h%.*}";; *) break;; esac; done; done
@@ -2206,7 +2209,7 @@ cmd_team(){ # team PID need|map|start|join|leave|say|inbox|ack|wait|stop|end|sho
       append_line "$pd/LOG.md" "$(stamp) TEAM_STARTED by $HOLDER: $mins minutes, $chats chats, $starts starts. The user asked: $asked"; echo "TEAM STARTED master=$HOLDER minutes=$mins chats=$chats starts=$starts silence=$sil. Do not end your turn while the team is live. Run ddctl team $pid wait again and again: it is your sign of life, and $sil minutes without one stop the team";;
     join) [ "$TST" = live ] || die "project $pid has no live team${TWHY:+ ($TWHY)}. Only the user starts one"; [ "$HOLDER" != "$TMASTER" ] || die "the master is in its team already"
       ! team_in "$pid" "$HOLDER" || { echo "TEAM JOINED already: $HOLDER"; return 0; }; n=0; w=0
-      for x in "$c"/*/JOINED; do [ -f "$x" ] || continue; h="${x%/JOINED}"; if team_in "$pid" "${h##*/}"; then n=$((n+1)); fi; while read -r role to; do [ "$role" != J ] || [ "$to" -lt "$TSTART" ] || w=$((w+1)); done < "$x"; done
+      for x in "$c"/*/JOINED; do [ -f "$x" ] || continue; h="${x%/JOINED}"; if team_in "$pid" "${h##*/}"; then n=$((n+1)); fi; w=$((w + JON)); done
       [ "$n" -lt "$TCHATS" ] || die "the team is full: $n of $TCHATS chats"; [ "$w" -lt "$TSTARTS" ] || die "the team used its $TSTARTS starts. The master tells the user"
       mkd "$c/$HOLDER"; append_line "$c/$HOLDER/JOINED" "J $TNOW"; append_line "$pd/LOG.md" "$(stamp) TEAM_JOINED $HOLDER"; echo "TEAM JOINED $HOLDER: chat $((n+1)) of $TCHATS, start $((w+1)) of $TSTARTS. The master is $TMASTER";;
     dismiss) [ $# -eq 2 ] || die "usage: ddctl team PID dismiss CHAT \"WHY\" --holder H"; [ "$TST" = live ] || die "the team is not live${TWHY:+ ($TWHY)}"; [ "$HOLDER" = "$TMASTER" ] || die "only the main chat ($TMASTER) closes a chat"; valid_holder "$1"; team_in "$pid" "$1" || die "$1 is not in the team"; case "$2" in *[![:space:]]*) ;; *) die "say why";; esac
@@ -2253,10 +2256,9 @@ link_unread(){ # link_unread PID -> UNREAD (a line for each new message for this
       UNREAD="${UNREAD}MSG $n from project $x ($kind, $(fmt_epoch "$at"), $who): $text"$'\n'; top="$n"; k=$((k+1)); done
     [ "$top" = 0 ] || { ACKS="${ACKS}ACK_DUE when you have read it: ddctl link $1 ack $x $top --holder $HOLDER"$'\n'; LCOUNT="$LCOUNT$k new messages from project $x"$'\n'; }; done; }
 snap_due(){ # snap_due PROJECT_HANDOFF_DIR SNAPSHOT_DIR DAYS NOW: 0 when purge can delete this snapshot
-  local name at; name="$(basename "$2")"
-  case "$name" in *.purging) return 0;; esac
-  case "$(task_get "$1/TASK" status)" in active|paused|handoff) [ "$(task_get "$1/TASK" snapshot)" != "$name" ] || return 1;; esac   # unfinished work keeps its snapshot
-  at="$(num "${name%%-*}")"; [ "$at" -gt 0 ] && [ $(( $4 - at )) -ge $(( $3 * 86400 )) ]
+  local name="${2##*/}" at; case "$name" in *.purging) return 0;; esac
+  at="${name%%-*}"; is_num "$at" && [ "$at" -gt 0 ] && [ $(( $4 - at )) -ge $(( $3 * 86400 )) ] || return 1   # the age first: it needs no other program, and most snapshots are new
+  task_get_set "$1/TASK" status; case "$TGV" in active|paused|handoff|yielded) task_get_set "$1/TASK" snapshot; [ "$TGV" != "$name" ] || return 1;; esac   # unfinished work keeps its snapshot
 }
 month_of(){ if [ -n "$PT" ] && is_num "$1"; then local -x TZ=UTC0; printf '%(%Y-%m)T\n' "$1"; else date -u -d "@$1" +%Y-%m 2>/dev/null || date -u -r "$1" +%Y-%m; fi; }
 cmd_archive(){ # archive PID [--days N]
@@ -3021,6 +3023,7 @@ cmd_purge(){ # purge PID --older-than DAYS | --all | --auto [--dry-run] | --stop
     --dry-run) dry=1; shift;; *) die "unknown option $1";; esac; done
   [ "$days" = off ] && { echo "AUTO_PURGE_OFF"; return 0; }
   [ "$all" = 1 ] || { is_num "$days" && [ "${#days}" -le 5 ]; } || die "give --older-than DAYS, --all or --auto"
+  [ "$all" = 0 ] || days=0;
   a="$(canon_dir "$(PD "$pid")/archive")" || die "no archive for $pid"; t="$(now)"
   for m in "$a"/*/; do m="${m%/}"; [ -d "$m" ] || continue; [ -L "$m" ] && { echo "SKIP symlink $m"; continue; }
     for j in "$m"/*/; do j="${j%/}"; [ -d "$j" ] || continue
@@ -3033,7 +3036,7 @@ cmd_purge(){ # purge PID --older-than DAYS | --all | --auto [--dry-run] | --stop
   done
   a="$(canon_dir "$(PD "$pid")/snapshots")" || a=""
   [ -z "$a" ] || for j in "$a"/*/; do j="${j%/}"; [ -d "$j" ] && [ ! -L "$j" ] || continue
-    snap_due "$(PD "$pid")" "$j" "$( [ "$all" = 1 ] && echo 0 || echo "$days")" "$t" || continue
+    snap_due "$ROOT/projects/$pid" "$j" "$days" "$t" || continue
     b="$(dir_bytes "$j")"; m="$(canon_dir "$j")" || continue; case "$m" in "$a"/*/*) continue;; "$a"/*) ;; *) continue;; esac
     if [ "$dry" = 1 ]; then echo "WOULD_PURGE snapshot $(basename "$j") $(human "$b")"; n=$((n+1)); continue; fi
     case "$m" in *.purging) ;; *) if [ ! -e "$m.purging" ] && mv -- "$m" "$m.purging" 2>/dev/null; then m="$m.purging"; fi;; esac

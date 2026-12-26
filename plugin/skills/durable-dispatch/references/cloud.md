@@ -8,11 +8,11 @@ A cloud workspace can restart at any time, and a restart loses all work that is 
 
 ## Find the folder
 
-In the resume check (`SKILL.md`, "Resume check", step 1), when no connected folder is or holds `Durable-Dispatch`, look for `Durable-Dispatch` in the `homeDirectories` list of `get_device_info`. If it is there, it exists but is not connected. (Another spelling: `references/install.md`, step 1.) Request the folder once with `device_request_folder_access` for `~/Durable-Dispatch`, with the reason "durable-dispatch keeps its handoff files here".
+In the resume check (`references/records.md`, "Resume check", step 1), when no connected folder is or holds `Durable-Dispatch`, look for `Durable-Dispatch` in the `homeDirectories` list of `get_device_info`. If it is there, it exists but is not connected. (Another spelling: `references/install.md`, step 1.) Request the folder once with `device_request_folder_access` for `~/Durable-Dispatch`, with the reason "durable-dispatch keeps its handoff files here".
 
 ## Linked sessions
 
-After the resume check (`SKILL.md`, "Resume check"), read `linked_apply` with `ddctl prefs`:
+After the resume check (`references/records.md`, "Resume check"), read `linked_apply` with `ddctl prefs`:
 - `ask`: before the first change to a user file in a task, list the files that will change, and ask one question with AskUserQuestion: "Change these files in <project> now?" The options are "Change them now", "Show me the changes first" and "Leave it as a proposal". A resume phrase or a direct request does not replace this question. One question covers all jobs of the task. In an unattended run, do not ask: only propose.
 - `auto`: the user's request or resume phrase is the yes.
 - `never`: only propose. ddctl refuses the apply.
