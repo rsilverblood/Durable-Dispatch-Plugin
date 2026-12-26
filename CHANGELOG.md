@@ -4,10 +4,11 @@ The versions are those of the plugin. The helper script `ddctl` has its own vers
 
 ## 2.2.5 (2026-12-26, ddctl 1.25.2): the trusted folder, with its picture
 
-- `/ddsetup` and `SETUP.md` show a picture for the trusted folder.
+- `/ddsetup` and `SETUP.md` show two pictures for the trusted folder.
 - **Corrected:** the button beside **Trusted folders** is **Manage**. The texts named **Add folder** first, which comes after it.
 - For long runs, the texts name the setting **Keep computer awake**.
-- Only texts and one picture changed. The script is the same as in 2.2.2.
+- The setup says that a trusted folder is not in a new chat by itself.
+- Only texts and pictures changed. The script is the same as in 2.2.2.
 
 ## 2.2.4 (2026-12-26, ddctl 1.25.2): pictures in the setup
 

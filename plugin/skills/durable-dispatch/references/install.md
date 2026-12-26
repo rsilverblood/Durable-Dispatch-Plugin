@@ -13,7 +13,7 @@ Read by a session that installs or updates ddctl, or that sets up the Durable-Di
    - The folder tools work, but `device_bash` fails two times on a Windows computer: its virtual machine does not start. Mostly the Windows feature Virtual Machine Platform is off, or Windows was not restarted. Say that, give the steps 2 and 7 of `SETUP.md` (in the folder of the plugin), then its part about WSL, and stop. Do not change Windows yourself.
    - `platform` in `get_device_info` is `darwin` (a Mac): say that the plugin was tested only on Windows and does not support macOS yet, and stop.
    - Until the folder is connected, small work continues without snapshots, and a cloud session uses chat mode (`references/transfer.md`). In an unattended run, do not ask: report in one line that the folder is missing.
-   The access is for one chat. A new chat asks one time again, or the user adds the folder at the start. The setting "Trusted folders" of the app (Settings, Desktop app) makes these questions fewer. Only the user can change it.
+   The access is for one chat. A new chat asks one time again, or the user adds the folder at the start. The setting "Trusted folders" of the app (Settings, Desktop app) makes these questions fewer, but it does not add the folder to a new chat. Only the user can change it.
 2. The script is `scripts/ddctl` in this skill's folder. Its version, SHA-256 and size are under "The script" below.
 3. Copy the file `ddctl` with the command under "The script" below. Do not retype the script, because retyped text can hold typos.
 4. Check that `shasum -a 256 ddctl` (or `sha256sum ddctl`) prints the hash under "The script". If not, copy the file again.

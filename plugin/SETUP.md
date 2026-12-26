@@ -160,15 +160,21 @@ Open the settings first: click your name at the bottom left of the Claude app, t
 
    ![The settings, with Desktop app at the left and the button Manage beside Trusted folders](assets/setup/8-trusted-folders.png)
 
-3. Click **Add folder**. A window opens. Click the long field with the path at the top of that window. Copy this line, put it in, and press Enter:
+3. Click **Add folder**. A window for the choice of a folder opens.
+
+   ![The window Trusted folders, with the button Add folder below the list and the button Done at the right](assets/setup/9-add-folder.png)
+
+4. Click the long field with the path at the top of that window. Copy this line, put it in, and press Enter:
 
    ```
    %USERPROFILE%\Durable-Dispatch
    ```
 
-4. Click **Select Folder**.
+5. Click **Select Folder**, then **Done**.
 
 *It worked when* the folder is in the list under **Trusted folders**.
+
+**A trusted folder is not in a new chat by itself.** You still add it to each chat (step 8). If the app asks you to allow a trusted folder again, add it one more time in this list.
 
 **Let Claude work with files**
 
