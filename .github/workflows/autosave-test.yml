@@ -1,0 +1,36 @@
+# Does the extra plugin Durable Dispatch Autosave work on Windows and macOS? This test starts only by hand (Actions, "Autosave test", Run workflow).
+# It is small on purpose: two standard machines, at most 10 minutes each, about 100 invented files of a few bytes in a temporary folder that the test deletes.
+# It uses no secret, no key, no artifact and no cache, and it has no right to change anything in this repository. Standard machines are free for public repositories.
+name: Autosave test
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: autosave-test
+  cancel-in-progress: true
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get the files of this commit
+        run: |
+          git init -q repo && cd repo
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git -c core.autocrlf=false checkout -q FETCH_HEAD
+      - name: Install Claude Code
+        run: npm install -g --no-audit --no-fund @anthropic-ai/claude-code
+      - name: Test
+        working-directory: repo
+        run: |
+          for p in python3 python py; do "$p" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 && break; done
+          "$p" tests/autosave_os.py --claude
