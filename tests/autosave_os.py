@@ -17,7 +17,8 @@ def env(**k):
     e.update({a: b for a, b in k.items() if b is not None}); return e
 def sh(cmd, inp=None, cwd=None, **k):
     r = subprocess.run([BASH, '-c', cmd], input=inp, capture_output=True, cwd=cwd or W, env=env(**k), timeout=120); return r.returncode, (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
-def dd(*a): return sh('bash "%s/bin/ddctl" ' % fs(R) + ' '.join('"%s"' % x for x in a))
+def dd(*a): return sh('bash "$HOME/Durable-Dispatch/bin/ddctl" ' + ' '.join('"%s"' % x for x in a))
+S = '$HOME/code/my shop'      # the project as the shell shows it (on Windows /c/Users/..., because ddctl refuses C:/ for its own folder)
 def check(name, ok, info=''):
     N['ok' if ok else 'FAIL'] += 1; print('  ok   ' + name if ok else '  FAIL ' + name + ' | ' + str(info)[:700], flush=True)
 def put(f, b):
@@ -38,18 +39,19 @@ def msg(o):
 def part_hook():
     print('PART 1: the hook, with the data that Claude Code sends'); t0 = fresh(); r = hook('index.html'); check('an edit saves the file, and the hook is silent', r == (0, ''), r); put('index.html', b'changed\n')
     r = [hook('src/app.py'), hook(ODD), hook('nb.ipynb', tool='NotebookEdit'), hook('new/deep/n.txt', tool='Write'), hook('index.html')]; check('names with a space, a quote, an umlaut and brackets, a notebook and a new file', all(x == (0, '') for x in r), r)
-    put('src/app.py', b'PRICE = 5\n'); put(ODD, b'x'); put('nb.ipynb', b'{}'); put('new/deep/n.txt', b'n'); put('index.html', b'again\n'); c, o = dd('undo', fs(P), '--list'); check('all edits of one request are one change', o.count('UNDO_POINT') == 1 and 'files=5' in o, o)
-    c, o = dd('undo', fs(P), '--show'); check('the look before the undo counts each file', c == 0 and o.count('CHANGES') == 4 and o.count('GOES_AWAY') == 1, o); c, o = dd('undo', fs(P)); check('the undo brings back each file exactly, also with Windows line ends', c == 0 and tree() == t0, (o, tree(), t0))
-    fresh(); x = os.path.join(P, 'index.html'); y = x[0].swapcase() + x[1:] if WIN else os.path.join(os.path.dirname(P), 'My Shop', 'index.html') if MAC else x; r = hook(y, req='r2'); c, o = dd('undo', fs(P), '--list'); check('another letter case in the path (%s) is the same file' % ('the drive' if WIN else 'the folder' if MAC else 'not on Linux'), r == (0, '') and 'files=1' in o, (y, r, o))
-    if WIN: fresh(); r = hook(fs(x), req='r3'); c, o = dd('undo', fs(P), '--list'); check('a Windows path with / is read too', r == (0, '') and 'files=1' in o, (r, o))
+    put('src/app.py', b'PRICE = 5\n'); put(ODD, b'x'); put('nb.ipynb', b'{}'); put('new/deep/n.txt', b'n'); put('index.html', b'again\n'); c, o = dd('undo', S, '--list'); check('all edits of one request are one change', o.count('UNDO_POINT') == 1 and 'files=5' in o, o)
+    c, o = dd('undo', S, '--show'); check('the look before the undo counts each file', c == 0 and o.count('CHANGES') == 4 and o.count('GOES_AWAY') == 1, o); c, o = dd('undo', S); check('the undo brings back each file exactly, also with Windows line ends', c == 0 and tree() == t0, (o, tree(), t0))
+    fresh(); x = os.path.join(P, 'index.html'); y = x[0].swapcase() + x[1:] if WIN else os.path.join(os.path.dirname(P), 'My Shop', 'index.html') if MAC else x; r = hook(y, req='r2'); c, o = dd('undo', S, '--list'); check('another letter case in the path (%s) is the same file' % ('the drive' if WIN else 'the folder' if MAC else 'not on Linux'), r == (0, '') and 'files=1' in o, (y, r, o))
+    if WIN: fresh(); r = hook(fs(x), req='r3'); c, o = dd('undo', S, '--list'); check('a Windows path with / is read too', r == (0, '') and 'files=1' in o, (r, o))
     r = hook('.env', req='r4'); check('a protected file is named', r[0] == 0 and '.env has a protected name' in msg(r[1]), r); check('and it gets no copy', not [f for a, _, z in os.walk(R) for f in z if f == '.env'])
     z = os.path.join(W, 'other.txt'); open(z, 'w').write('o'); r = hook(z, ses='s5'); check('a file outside of the project is named', 'outside of the project folder' in msg(r[1]), r); r = hook(z, ses='s5'); check('and only one time in a session', r == (0, ''), r); r = hook('index.html', ses='s6', proj=U); check('a session in the user folder says so', 'runs in your user folder' in msg(r[1]), r)
     os.rename(R, R + '-away'); r = hook('index.html', ses='s7'); os.rename(R + '-away', R); check('with no setup, the user hears of it', 'Do the setup first' in msg(r[1]), r)
-    fresh(); [put('f%d.txt' % i, b'%d' % i) for i in range(8)]; T = [threading.Thread(target=hook, args=('f%d.txt' % i, 'r8')) for i in range(8)]; [t.start() for t in T]; [t.join() for t in T]; c, o = dd('undo', fs(P), '--list'); check('eight edits at the same moment are one change', o.count('UNDO_POINT') == 1 and 'files=8' in o, o)
+    fresh(); [put('f%d.txt' % i, b'%d' % i) for i in range(8)]; T = [threading.Thread(target=hook, args=('f%d.txt' % i, 'r8')) for i in range(8)]; [t.start() for t in T]; [t.join() for t in T]; c, o = dd('undo', S, '--list'); check('eight edits at the same moment are one change', o.count('UNDO_POINT') == 1 and 'files=8' in o, o)
 def part_ddctl():
-    print('PART 2: the undo of the main plugin'); t0 = fresh(); c, o = dd('keep', fs(P), 'index.html', '--note', 'a new title'); check('keep saves a file', c == 0 and 'KEPT' in o, o); put('index.html', b'x\n'); c, o = dd('undo', fs(P)); check('undo brings it back', c == 0 and tree() == t0, o)
-    c, o = dd('keep', fs(P), '--all'); check('keep --all saves the folder', c == 0 and 'files=4' in o and 'NOT_KEPT' in o, o); put('index.html', b'y\n'); os.remove(os.path.join(P, 'src', 'app.py')); put('gen/new.txt', b'n'); c, o = dd('undo', fs(P)); check('the undo of a folder asks first', c == 5 and 'FOLDER_POINT' in o, (c, o)); c, o = dd('undo', fs(P), '--force', '--new'); check('after the yes, the folder is as before', c == 0 and tree() == t0, (o, tree()))
-    n = o.split('TO_TAKE_THIS_BACK ddctl undo PROJECT_DIR ')[-1].split()[0] if 'TO_TAKE_THIS_BACK' in o else 'x'; c, o = dd('undo', fs(P), n); check('an undo can be taken back', c == 0 and open(os.path.join(P, 'index.html'), 'rb').read() == b'y\n' and not os.path.exists(os.path.join(P, 'src', 'app.py')), o)
+    print('PART 2: the undo of the main plugin'); t0 = fresh(); c, o = dd('keep', S, 'index.html', '--note', 'a new title'); check('keep saves a file', c == 0 and 'KEPT' in o, o); put('index.html', b'x\n'); c, o = dd('undo', S); check('undo brings it back', c == 0 and tree() == t0, o)
+    c, o = dd('keep', S, '--all'); check('keep --all saves the folder', c == 0 and 'files=4' in o and 'NOT_KEPT' in o, o); put('index.html', b'y\n'); os.remove(os.path.join(P, 'src', 'app.py')); put('gen/new.txt', b'n'); c, o = dd('undo', S); check('the undo of a folder asks first', c == 5 and 'FOLDER_POINT' in o, (c, o)); c, o = dd('undo', S, '--force', '--new'); check('after the yes, the folder is as before', c == 0 and tree() == t0, (o, tree()))
+    n = o.split('TO_TAKE_THIS_BACK ddctl undo PROJECT_DIR ')[-1].split()[0] if 'TO_TAKE_THIS_BACK' in o else 'x'; c, o = dd('undo', S, n); check('an undo can be taken back', c == 0 and open(os.path.join(P, 'index.html'), 'rb').read() == b'y\n' and not os.path.exists(os.path.join(P, 'src', 'app.py')), o)
+    if WIN: fresh(); c, o = dd('keep', fs(P), 'index.html'); d, x = dd('undo', S, '--list'); check('a project given as C:/... is the same project', c == 0 and x.count('UNDO_POINT') == 1, (o, x))
 def part_time():
     print('PART 3: time'); fresh(); [put('t%d.txt' % i, b'%d' % i) for i in range(30)]
     def med(f, n=11):
@@ -62,7 +64,7 @@ def part_claude():
     if not exe: return
     print('  version', subprocess.run([exe, '--version'], capture_output=True, text=True).stdout.strip()); t0 = fresh(); j = lambda f: os.path.join(P, *f.split('/')); seen = []
     steps = [('Read', {'file_path': j('index.html')}), ('Edit', {'file_path': j('index.html'), 'old_string': 'Shop', 'new_string': 'Tea'}), ('Read', {'file_path': j(ODD)}), ('Write', {'file_path': j(ODD), 'content': 'new text\n'}), ('Write', {'file_path': j('new/n.txt'), 'content': 'n\n'}), ('Read', {'file_path': j('.env')}), ('Edit', {'file_path': j('.env'), 'old_string': 'KEY=1', 'new_string': 'KEY=2'})]
-    class S(http.server.BaseHTTPRequestHandler):
+    class Model(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a): pass
         def do_GET(self): self.send_response(200); self.end_headers(); self.wfile.write(b'{}')
         do_HEAD = do_GET
@@ -75,14 +77,14 @@ def part_claude():
                   ('content_block_stop', {'index': 0}), ('message_delta', {'delta': {'stop_reason': 'tool_use' if go else 'end_turn', 'stop_sequence': None}, 'usage': {'output_tokens': 1}}), ('message_stop', {})]
             self.send_response(200); self.send_header('content-type', 'text/event-stream'); self.end_headers()
             for t, x in ev: self.wfile.write(('event: %s\ndata: %s\n\n' % (t, json.dumps({'type': t, **x}))).encode())
-    s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), S); threading.Thread(target=s.serve_forever, daemon=True).start()
+    s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model); threading.Thread(target=s.serve_forever, daemon=True).start()
     e = env(CLAUDE_CONFIG_DIR=os.path.join(W, 'config'), ANTHROPIC_BASE_URL='http://127.0.0.1:%d' % s.server_port, ANTHROPIC_API_KEY='stand-in', NO_PROXY='127.0.0.1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', IS_SANDBOX='1')
     r = subprocess.run([exe, '-p', 'change the files', '--plugin-dir', PLUG, '--permission-mode', 'acceptEdits', '--allowedTools', 'Read,Edit,Write', '--output-format', 'stream-json', '--verbose', '--include-hook-events'], cwd=P, env=e, capture_output=True, timeout=240, stdin=subprocess.DEVNULL); out = r.stdout.decode('utf-8', 'replace')
     t1 = tree(); hooks = [json.loads(l) for l in out.splitlines() if l.startswith('{') and '"hook_response"' in l]; check('Claude Code changed the four files', r.returncode == 0 and 'new/n.txt' in t1 and all(t1.get(f) != t0[f] for f in ('index.html', ODD, '.env')), (r.returncode, r.stderr.decode('utf-8', 'replace')[-400:], out[-500:]))
     check('it ran the hook before each of the four edits, with no error', len([h for h in hooks if h.get('hook_event') == 'PreToolUse' and h.get('exit_code') == 0]) == 4, [(h.get('hook_name'), h.get('exit_code'), (h.get('stderr') or '')[:200], (h.get('stdout') or '')[:200]) for h in hooks]); check('the model hears that .env has no copy', any('autosave' in x and '.env' in x for x in seen))
-    c, o = dd('undo', fs(P), '--list'); check('the edits are one change', o.count('UNDO_POINT') == 1 and 'files=3' in o, o); c, o = dd('undo', fs(P)); t2 = tree(); check('the undo brings back all but .env', c == 0 and {k: v for k, v in t2.items() if k != '.env'} == {k: v for k, v in t0.items() if k != '.env'}, (o, t2))
+    c, o = dd('undo', S, '--list'); check('the edits are one change', o.count('UNDO_POINT') == 1 and 'files=3' in o, o); c, o = dd('undo', S); t2 = tree(); check('the undo brings back all but .env', c == 0 and {k: v for k, v in t2.items() if k != '.env'} == {k: v for k, v in t0.items() if k != '.env'}, (o, t2))
 def main():
-    os.makedirs(os.path.join(R, 'bin')); shutil.copy(DDCTL, os.path.join(R, 'bin', 'ddctl')); print('SYSTEM', platform.platform(), '| python', platform.python_version(), '|', sh('echo "bash $BASH_VERSION $OSTYPE"')[1], '|', BASH); c, o = sh('bash "%s/bin/ddctl" init-root "%s"' % (fs(R), fs(R))); check('the setup of the records works', c == 0 and os.path.isfile(os.path.join(R, 'PREFERENCES.md')), o)
+    os.makedirs(os.path.join(R, 'bin')); shutil.copy(DDCTL, os.path.join(R, 'bin', 'ddctl')); print('SYSTEM', platform.platform(), '| python', platform.python_version(), '|', sh('echo "bash $BASH_VERSION $OSTYPE"')[1], '|', BASH); c, o = dd('init-root', '$HOME/Durable-Dispatch'); check('the setup of the records works', c == 0 and os.path.isfile(os.path.join(R, 'PREFERENCES.md')), o)
     for f in [part_hook, part_ddctl, part_time] + ([part_claude] if '--claude' in sys.argv else []):
         try: f()
         except Exception as x: check(f.__name__ + ' ran to its end', False, repr(x))
