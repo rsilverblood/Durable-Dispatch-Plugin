@@ -89,8 +89,8 @@ checks(){
   # Each picture that a text names is in the plugin, and each picture has a text (2.2.4)
   miss="$(for x in $(grep -h -o -E '[0-9]+-[a-z0-9-]+\.svg' $DOCS | sort -u); do [ -f "$P/assets/setup/$x" ] || echo "no picture $x"; done; for f in "$P"/assets/setup/*; do grep -q -F -- "${f##*/}" "$P/SETUP.md" || echo "SETUP.md does not show ${f##*/}"; grep -q -i -E '<script|<metadata|<!--|href|<image|data:' "$f" && echo "${f##*/} holds more than a drawing"; done)"
   none "each picture that a text names exists, and SETUP.md shows each picture" "$miss"
-  # The user must read before the start that this is an experiment with no warranty (the user, 2026-12-26)
-  miss="$(for f in "$LISTING" "$README" "$P/SETUP.md"; do for x in "EXPERIMENTAL" "not .*production code" "no warranty" "no guarantee of support" "not liable" "not replace a backup"; do head -n 22 "$f" | tr '\n' ' ' | grep -q -i -E "$x" || echo "${f##*/} does not say: $x"; done; done
+  # The user must read before the start that this is an experiment with no warranty (the user, 2026-12-26). In the listing: before "## Install", because its top says what the plugin does and why (the user, 2026-12-27)
+  miss="$(for f in "$LISTING" "$README" "$P/SETUP.md"; do for x in "EXPERIMENTAL" "not .*production code" "no warranty" "no guarantee of support" "not liable" "not replace a backup"; do { [ "$f" = "$LISTING" ] && sed '/^## Install/,$d' "$f" || head -n 22 "$f"; } | tr '\n' ' ' | grep -q -i -E "$x" || echo "${f##*/} does not say: $x"; done; done
     for x in "EXPERIMENTAL" "production" '"AS IS"' "WITHOUT WARRANTY OF ANY KIND" "NO guarantee of" "NOT LIABLE" "you waive" "make your own backup" "section 7(a)"; do tr '\n' ' ' < "$P/NOTICE.md" | tr -s ' ' | grep -q -F -- "$x" || echo "NOTICE.md does not say: $x"; done; grep -q "experimental" "$K/references/all-settings.md" || echo "the guided setup does not say it")"
   none "the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup" "$miss"
   # The guided setup marks settings by their name: each name must be a setting of ddctl
@@ -190,6 +190,7 @@ each line of ddctl monitor is in ddctl and has a row in the long-run reference ~
 each result event of ddctl has a row in results.md ~~ skills/durable-dispatch/references/results.md ~~ /^| `CORRECTION` |/d
 each exit code of ddctl is in the list of work.md ~~ skills/durable-dispatch/references/work.md ~~ s/, 7 a time limit is reached/, a time limit is reached/
 the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ README.md ~~ s/EXPERIMENTAL\. Use it/Use it/; s/is an experiment, and/is/
+the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ README.md ~~ 4s/^/## Install\n/
 the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ NOTICE.md ~~ s/is NOT LIABLE/is responsible/
 the listing, the guide, the setup page and the notice say: experimental, no warranty, no liability, make a backup ~~ SETUP.md ~~ s/ The undo of the plugin does not replace a backup\.//
 each picture that a text names exists, and SETUP.md shows each picture ~~ skills/durable-dispatch/references/all-settings.md ~~ s/`6-create-and-edit-files\.svg`/`6-create-files.svg`/

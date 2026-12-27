@@ -5,6 +5,8 @@ This page is for you if you do not work with computers all day. There are two wa
 - **The short way (about 5 minutes):** do step 4 and step 5. Then do step 8 with `/ddsetup short` in place of `/ddsetup`. Claude tests your computer and names only the steps that are missing. Take this way when Claude works with your files already, or when you want to try it first.
 - **The full way (15 to 30 minutes, and Windows updates can add more):** do all steps in this order. Take it on a new computer, or when you want to see every setting.
 
+You need Windows 11, the Claude desktop app and a paid Claude plan (Pro or higher). The plugin costs nothing.
+
 > **Before you start.** Durable Dispatch is EXPERIMENTAL. Do not use it for production code. You get it as it is, with no warranty and with no guarantee of support, and the author is not liable for a loss or a damage, as far as the law allows ([NOTICE.md](NOTICE.md)). **Make a backup first:** copy all files that you cannot afford to lose to another place, for example a USB stick. The undo of the plugin does not replace a backup.
 
 To copy a line from this page, move the mouse over the box with the line and click the copy picture at its right side. To put it in, press Ctrl and V together.
@@ -294,5 +296,9 @@ The names are those of the Claude app in December 2026. The app can change them.
 | Claude says that it cannot run commands on your computer, or the app says `Virtualization is not available` or `Missing HCS services` | Do step 2 and step 7 again. If it stays, do the part about WSL in step 3, and restart one more time. The [page of Anthropic](https://support.claude.com/en/articles/12622703) has more, also for computers with VMware or VirtualBox |
 | Claude does not find the folder | Look at its name (step 5), and add it to the chat (step 8) |
 | Claude does not use the plugin in a new chat | Look at the line in the settings, under **Your Claude**, **Instructions** |
+| It does nothing in an incognito chat | Use a regular chat. Claude cannot create files or run code in an incognito chat |
+| Work stopped halfway | Say `What was in progress?`, then `Resume the prompt` |
+| Claude says `RUN_LIMIT` | The work reached its hours. Tell Claude to continue, or raise the setting `max_prompt_hours` |
+| A setting has no effect | Say `Check my Durable Dispatch settings` |
 
 The [user guide](GUIDE.md) and the [README](README.md) have more. For one question, type for example: `/ddhelp how do I undo a change?`

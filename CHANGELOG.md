@@ -2,6 +2,12 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## New texts for 2.3.2 (2026-12-28, no new version)
+
+- The README starts with what the plugin does, why you should care, and the main features. The warnings come directly after that, before the installation. Technical details are at the end. The comparison of the undo with `/rewind` and git is now in the user guide.
+- **Corrected:** the texts did not say that you need a paid Claude plan (Pro or higher). Claude works with folders on your computer only in the paid plans.
+- `SETUP.md` has the full list of problems and what to do.
+
 ## 2.3.2 (2026-12-27, ddctl 1.26.2): the undo of a whole folder with Git Bash on Windows, a faster autosave
 
 - **Corrected:** with Git Bash on Windows (local sessions of Claude Code), `ddctl keep --all` saved a folder, but its undo refused with "the saved copy is missing or damaged" and changed nothing. The saved copies were good. The reason: the hash program of Git Bash writes one character differently. The undo works now, also for a folder that version 2.3.0 or 2.3.1 saved. Normal chats of the Claude app do not use Git Bash, so they did not have this fault.

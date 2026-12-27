@@ -41,6 +41,17 @@ Plugin version 2.3.2, with the helper script ddctl 1.26.2. The author tested it 
 
 The plugin has its own undo, because the two known ways leave a gap. `/rewind` is a function of Claude Code, and it belongs to one session: a new chat cannot use it before you resume the old session. It does not track a file that only a shell command changed, and it does not bring back most edits of helper agents. git has none of these limits, but somebody must set it up, learn it and make commits. Many folders with documents, tables or a website have no git. The plugin fills that gap. It replaces neither of the two.
 
+| | `/rewind` of Claude Code | Durable Dispatch | git |
+|---|---|---|---|
+| **Works in** | Sessions of Claude Code: the terminal, VS Code, the Code tab of the app. The author found no page of Anthropic that names it for normal chats | Normal chats of the Claude app with a folder, on Windows. Claude Code can load it too, but that is tested less | Each folder in which git was set up |
+| **How** | A menu with your earlier prompts | One sentence: `Undo the last change` | Commands, or a git program |
+| **What comes back** | Files that Claude changed with its edit tools, and the conversation | Files that Claude saved before the change, also when a shell command changed or deleted them | Each file that is in a commit |
+| **From a new chat** | No. You must resume the old session first | **Yes** | Yes |
+| **How long** | About 30 days, and the last 100 prompts of a session | No time limit. By default, Claude asks you before it deletes old copies | No time limit |
+| **Your own later edits** | Can be lost | Claude asks you first when a file changed again more than an hour later. An undo also saves the files as they are, so nothing is lost | git shows a conflict |
+| **What it misses** | Files that only a shell command changed, and most edits of helper agents | Files that Claude did not save first, and protected names such as `.env`. Claude must tell you before the change when something has no undo | All that is not in a commit |
+| **Cost** | Nothing | A short text in each chat, and one short call for a small edit. By default, Claude also asks you one question before it changes files | Nothing, but you must learn it |
+
 **What the plugin saves, and when**
 
 | What | When | Where in `Durable-Dispatch/projects/<project>` | How long |
