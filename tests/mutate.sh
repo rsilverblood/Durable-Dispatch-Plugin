@@ -2313,6 +2313,14 @@ phase26 ~~ private ~~ a folder that is reached through a link gets records of it
 phase26 ~~ truth ~~ the list shows an undo that nobody made ~~ with no undo, the list has only changes ~~ local i at w n s x k c=0 seen=" "; ~~ echo "UNDONE_POINT none"; local i at w n s x k c=0 seen=" ";
 phase26 ~~ truth ~~ the list of undos starts with the oldest ~~ two undos: the newest first ~~ i=$((i-1)); read -r at w n s x <<< "${ROW[i]}" ~~ i=$((i-1)); read -r at w n s x <<< "${ROW[${#ROW[@]}-1-i]}"
 phase6 ~~ truth ~~ a yielded task says that it waits ~~ the task is yielded now ~~ task_put "$f" "status: yielded" "next: $3" ~~ task_put "$f" "status: waiting" "next: $3"
+phase25 ~~ settings ~~ a first setup counts as one that is there ~~ a first setup finds no setup ~~   [ -z "$old" ] || setup_found ~~   setup_found
+phase25 ~~ settings ~~ a setup with no plan never asks for the plan ~~ a second setup with no plan asks for the plan only ~~ [ "$p" = unknown ] && p="The plan is not set: ask for it one time" ~~ [ "$p" = nothing ] && p="The plan is not set: ask for it one time"
+phase25 ~~ settings ~~ the plan of a setup is not in the line, so Claude asks again ~~ a second setup names the plan, so nobody asks for it ~~ [ "$k" != plan ] || { p="$PV"; continue; } ~~ [ "$k" != plan ] || { p=unknown; continue; }
+phase25 ~~ truth ~~ the line names the defaults and not the values of the user ~~ it names each value that is not the default ~~ $(flat "${PV:0:40}") (default $d) ~~ $(flat "${d:0:40}") (default $d)
+phase25 ~~ settings ~~ a second setup puts the default plan back ~~ and it changes no setting ~~   [ -z "$old" ] || setup_found ~~   [ -z "$old" ] || { setup_found; prefs_set plan unknown >/dev/null; }
+phase25 ~~ tidy ~~ a long value fills the line ~~ a long value in the file does not fill the line ~~ $(flat "${PV:0:40}") (default ~~ $(flat "$PV") (default
+phase25 ~~ settings ~~ the values from before the update are gone from the line ~~ an old file with few lines counts as a setup, and new settings have their default ~~ else old=1   # an older ~~ else [ "$(grep -c '^[a-z_]*:' "$f")" -lt 9 ] || old=1   # an older
+phase25 ~~ truth ~~ an unreadable settings file counts as a setup with defaults ~~ a settings file that nobody can read is no found setup ~~ if [ -n "$PREFS_WHY" ]; then ok=0 ~~ if [ -n "$PREFS_WHY" ]; then ok=0; old=1
 MUTANTS_END
 )"
 

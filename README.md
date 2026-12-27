@@ -50,7 +50,7 @@ Claude can change many files in one minute. That is good, until a change was wro
 
 ### Get help in the chat
 
-- **Setup together with Claude.** Type `/ddsetup`. Claude checks your computer, explains each setting, and changes only what you allow.
+- **Setup together with Claude.** Type `/ddsetup`. Claude checks your computer, explains each setting, and changes only what you allow. Type it again later, and Claude finds your setup and keeps your values.
 - **Explanations with examples.** Type `/ddhelp`, and Claude shows what the plugin can do, with examples from your own project. Ask about one feature, and Claude explains what it does and how it works: `/ddhelp How do teams of chats work?`
 
 ## Read this before you use it
@@ -69,7 +69,7 @@ Claude can change many files in one minute. That is good, until a change was wro
 
 **What it uses of your plan:** little for small work. A question needs no records, and a small edit needs only one short call. The defaults fit the $20 Pro plan.
 
-Version 2.3.2. The author tested it on one Windows computer, and one other person has used it so far.
+Version 2.3.3. The author tested it on one Windows computer, and one other person has used it so far.
 
 ## Install
 
@@ -193,7 +193,7 @@ In Claude Code (2.1.275 or later), this line installs the plugin:
 <details>
 <summary><b>How it is built and tested</b></summary>
 
-The plugin is one skill with reference files, two short commands (`/ddhelp` and `/ddsetup`), and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. The test suite has 2,245 checks. For 2,243 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. Another test damages settings and records on purpose (`fuzz.sh`). The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
+The plugin is one skill with reference files, two short commands (`/ddhelp` and `/ddsetup`), and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. The test suite has 2,253 checks. For 2,251 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. Another test damages settings and records on purpose (`fuzz.sh`). The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
 
 </details>
 

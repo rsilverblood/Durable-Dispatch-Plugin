@@ -2,6 +2,12 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.3.3 (2026-12-28, ddctl 1.26.3): the setup finds a setup that is there already
+
+- **Corrected:** `/ddsetup` on a computer with a finished setup asked for the plan and the state of the computer again, as if nothing was there. Found by a second person in the real Claude app. Now Claude looks at the folder first, says that a setup is there, keeps all values, and asks nothing twice.
+- The script reports it too: after an update or a second setup, `ddctl init-root` prints `SETUP_FOUND` with the plan and each value that is not the default. So Claude cannot miss it.
+- When your instructions for Claude have the line for the plugin already, the setup says so and shows no card.
+
 ## New texts for 2.3.2 (2026-12-28, no new version)
 
 - The README starts with what the plugin does, why you should care, and the main features. The warnings come directly after that, before the installation. Technical details are at the end. The comparison of the undo with `/rewind` and git is now in the user guide.

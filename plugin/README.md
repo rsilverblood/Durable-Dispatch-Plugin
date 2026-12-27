@@ -48,7 +48,7 @@ Claude can change many files in one minute. That is good, until a change was wro
 
 ### Get help in the chat
 
-- **Setup together with Claude.** Type `/ddsetup`. Claude checks your computer, explains each setting, and changes only what you allow.
+- **Setup together with Claude.** Type `/ddsetup`. Claude checks your computer, explains each setting, and changes only what you allow. Type it again later, and Claude finds your setup and keeps your values.
 - **Explanations with examples.** Type `/ddhelp`, and Claude shows what the plugin can do, with examples from your own project. Ask about one feature, and Claude explains what it does and how it works: `/ddhelp How do teams of chats work?`
 
 ## Read this before you use it
@@ -67,7 +67,7 @@ Claude can change many files in one minute. That is good, until a change was wro
 
 **What it uses of your plan:** little for small work. A question needs no records, and a small edit needs only one short call. The defaults fit the $20 Pro plan.
 
-Version 2.3.2. The author tested it on one Windows computer, and one other person has used it so far.
+Version 2.3.3. The author tested it on one Windows computer, and one other person has used it so far.
 
 ## Install
 

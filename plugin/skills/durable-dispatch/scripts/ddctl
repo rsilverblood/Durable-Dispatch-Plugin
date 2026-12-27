@@ -12,7 +12,7 @@
 #   - numbers read from files are checked before use, so file text never runs as code.
 # The functions stand in the order in which commands need them (order.py). bash reads the file from the top, so the most frequent commands run and end
 # before bash reads the rest: see "early exit". selfcheck.sh proves that no command ends before a function that it can reach.
-DDCTL_VERSION=1.26.2
+DDCTL_VERSION=1.26.3
 set -u
 export LC_ALL=C
 unset CDPATH
@@ -999,7 +999,7 @@ case " $* " in *" --boot "*) BA=(); BF=""; while [ $# -gt 0 ]; do case "$1" in
 # early exit 1: bash reads no further for these commands
 case "$CMD" in log|timer|step|task|claim|progress|wait|checkpoint|ticket|route) run_cmd "$@"; exit;; esac
 case "$CMD" in help|-h|--help) cat <<'HELP'
-ddctl 1.26.2: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
+ddctl 1.26.3: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
 Exit codes: 0 done, 1 rejected, 2 refused or bad input, 3 wrong project folder, 4 held by
 another session, 5 conflict, 6 drift, 7 a time limit is reached (timer). While a lease is valid, only its holder can change the
 task or job: add --holder H (the name from "task start" or "claim") to the commands marked +H.
@@ -2521,6 +2521,12 @@ result_root(){ sed -n 's/^Project root: //p' "$1/RESULT.md" 2>/dev/null | tail -
 torn_path(){ awk '/^Writing: /{p=substr($0,10)} /^(Copies done|Applied:|Rolled back:|Recovered:)/{p=""} END{print p}' "$1/RESULT.md" 2>/dev/null; }
 rolled_back(){ awk '/^(Applied:|Restarted:)/{r=0} /^Rolled back:/{r=1} END{exit !r}' "$1/RESULT.md" 2>/dev/null; }
 # A setting line of the table: @KEY DEFAULT TYPE CLASS. The default can hold spaces. CLASS is enforced, signaled or text.
+setup_found(){ # the line for a second setup: the plan, and each value that is not the default. A friend of the user ran /ddsetup again, and it asked for all values again (2026-12-27)
+  local l k d n=0 c=0 o="" p; PREFS_LOADED=0
+  while IFS= read -r l; do k="${l%%:*}"; d="${l#*: }"; n=$((n+1)); sig_pref "$k" "$d"; [ "$k" != plan ] || { p="$PV"; continue; }; [ "$PV" != "$d" ] || continue; c=$((c+1))
+    case "$k" in protected|test_patterns) o="$o, $k (an own list)";; *) o="$o, $k $(flat "${PV:0:40}") (default $d)";; esac; done < <(pref_defaults)
+  [ "$p" = unknown ] && p="The plan is not set: ask for it one time" || p="The plan is $(flat "${p:0:40}")"
+  echo "SETUP_FOUND: this computer has a setup already. $p. $c of the other $((n - 1)) settings are not the default${o:+: ${o#, }}. All values stay. Ask for none of them again: references/install.md, \"A setup that is there already\""; }
 cmd_init_root(){
   local r="${1:-${DD_ROOT:-}}"
   [ -n "$r" ] || die "usage: ddctl init-root PATH/Durable-Dispatch"
@@ -2531,13 +2537,13 @@ cmd_init_root(){
     mkdir -- "$r" 2>/dev/null || die "cannot create $r: its parent folder must exist, and you need the right to write there"; fi; DD_ROOT="$r"; find_root
   mkd "$ROOT/projects"; mkd "$ROOT/bin"
   [ -f "$ROOT/.ddctl-root" ] || echo "ddctl root, version $DDCTL_VERSION" | atomic_write "$ROOT/.ddctl-root" || die "write refused"
-  local f="$ROOT/PREFERENCES.md" k new ok=1; prefs_load 2>/dev/null
+  local f="$ROOT/PREFERENCES.md" k new ok=1 old=""; prefs_load 2>/dev/null
   if [ -n "$PREFS_WHY" ]; then ok=0   # ddctl cannot use the file, so it cannot keep your lines: leave the file as it is
     echo "CHECK NOREAD: PREFERENCES.md $PREFS_WHY. init-root left it as it is, and ddctl uses the default of each setting. $PREFS_FIX"
   elif [ ! -f "$f" ]; then prefs_render <(pref_defaults) | atomic_write "$f" || die "write refused"
     echo "NEW_SETUP: each setting has its default. Now do references/install.md, \"After the first setup\""
   elif prefs_utf16; then ok=0; echo "CHECK UTF16: PREFERENCES.md is not saved as UTF-8 (an editor saved it as UTF-16, or as Unicode). ddctl reads its settings, but does not change the file. Save it as UTF-8, then run init-root again"
-  else   # an older file: upgrade two old forms, add new settings, write this version's help, and keep your lines
+  else old=1   # an older file: upgrade two old forms, add new settings, write this version's help, and keep your lines
     in_root "$f" || die "refusing write outside handoff root: $f"
     [ -z "$(tail -c 1 "$f")" ] || echo >> "$f"
     if ! grep -q '^enable_auto_purge:' "$f"; then local apd; apd="$(pref auto_purge_days off)"
@@ -2564,6 +2570,7 @@ cmd_init_root(){
   fi
   if [ "$ok" = 1 ] && ! prefs_check "$f" >/dev/null; then prefs_check "$f" | grep -v -E '^(DEFAULT|OK)' | sed 's/^/CHECK /'; fi
   local ppd; for ppd in "$ROOT"/projects/*/; do [ -d "$ppd" ] && pin_make "$ppd"; done   # a project from before 1.16.0 gets its pin file
+  [ -z "$old" ] || setup_found
   echo "ROOT $ROOT"
 }
 add_marks(){ if in_root "$1" && ! marks_match "$1" "$2"; then proj_marks "$2" >> "$1"; fi; }   # add_marks PROJECT_MD PROJECT_ROOT

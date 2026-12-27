@@ -205,7 +205,7 @@ Do not use **Shut down**. After it, a part of the feature can stay asleep.
 
 ## Step 8: the first chat, `/ddsetup` and then `/ddhelp`
 
-**Why:** `/ddsetup` puts the script of the plugin into the folder, checks each point of this page with you, and sets the values that fit your plan. `/ddhelp` then shows what you can do with it.
+**Why:** `/ddsetup` puts the script of the plugin into the folder, checks each point of this page with you, and, in a first setup, sets the values that fit your plan. `/ddhelp` then shows what you can do with it.
 
 1. Open the Claude app and start a new chat. It must be a regular chat: when you see **Incognito chat** at the top, close it and start another one.
 2. In the message box, click **+**, then **Add folder**. Choose `Durable-Dispatch`, as in step 6. If the app asks, click **Allow**.
@@ -217,6 +217,8 @@ Do not use **Shut down**. After it, a part of the feature can stay asleep.
    ```
 
    For the short way, type `/ddsetup short`. It asks one question and shows no list of settings.
+
+   Did you do this setup before? Then Claude finds it, keeps all your values, and asks only what you want to do now.
 
 5. Answer the questions. Claude asks which plan you have: **Settings**, **Billing** shows it. Claude changes only what you allow.
 6. Claude shows a card with a line for your instructions. Click **Apply**. With this line, Claude uses the plugin in each new chat. You find the line later in the settings, under **Your Claude**, **Instructions**. If no card shows, write it there yourself. The words can be a little different from the picture:

@@ -9,7 +9,7 @@ For `/ddsetup short` and "Set up Durable Dispatch on my computer". The idea: try
    - It answers: the computer is ready. Say that, and do not speak about updates, Windows features or a restart.
    - It fails two times: say that the small Linux machine of the app does not start on this computer, so the setup cannot go on yet. Read `SETUP.md` (the folder of the plugin). Give the clicks of its step 2, then a restart as in its step 7. Leave out the numbers of the steps, because the user does not see that page. Say: "After the restart, write Go on in this chat." Then stop, and write nothing about the settings or the help.
    - "Go on": run `echo ready` again. When it answers, go on here with step 3. When it fails again, give the part "WSL" of step 3 of `SETUP.md`, one more restart, and "Go on" again.
-3. **The script.** Look for it: `bash <Durable-Dispatch>/bin/ddctl version`. With the version under "The script" below, install nothing: run `ddctl prefs --check`, say that all is ready, and go to step 5. With an older version or none, do the steps 2 to 6 of "Install or update ddctl". With `device_bash`, you are the cloud session of its step 5.
+3. **A setup that is there?** Run `ls -A <Durable-Dispatch>`. With a `PREFERENCES.md` or a `bin` in it, do "A setup that is there already" below in place of the steps 3 to 5. Without them, do the steps 2 to 6 of "Install or update ddctl". With `device_bash`, you are the cloud session of its step 5.
 4. **The plan and the line.** Do the steps 1 and 2 of "After the first setup". The command `/ddsetup short` counts as the request to add the line.
 5. **The end,** in place of step 3 of "After the first setup". Write these lines and no help line:
    - The setup is done. (Only when a card waits: press **Apply** on it, so that each new chat uses the plugin.)
@@ -17,6 +17,18 @@ For `/ddsetup short` and "Set up Durable Dispatch on my computer". The idea: try
    - A new chat needs your folders again: **+**, **Add folder**.
    - Next: type `/ddhelp`. For every setting, type `/ddsetup`.
    When the message also asked for work, do that work before these lines.
+
+# A setup that is there already
+
+The user ran a setup before. Then nothing starts from zero, and the user answers nothing twice. The warning (experimental, own backup) comes first, if you did not say it yet.
+
+1. **Say it** before any question of yours: "Durable Dispatch is set up on this computer already. I keep all your settings. I check the script, and I update it when it is old."
+2. **The script.** Run `bash <Durable-Dispatch>/bin/ddctl version`. With an older version than the one under "The script" below, or none, do the steps 2 to 5 of "Install or update ddctl" (with `device_bash`, you are the cloud session of its step 5). Then always run `init-root <Durable-Dispatch folder>` and `prefs --check` with that script.
+3. **The values.** `SETUP_FOUND` names the plan and each value that is not the default. Ask for no value, and change none. The one exception: when the line says that the plan is not set, ask for it in the dialog of step 6, with the question, the options and the command of step 1 of "After the first setup".
+4. **The computer.** `device_bash` answered and the folder is there, so ask nothing about Windows, the updates, the trusted folder or the switches of the app.
+5. **The line for each chat.** Look at the instructions of the user that came with this chat. When a line there tells you to use this skill, say that it is there, and show no card. When you see no such line, do step 2 of "After the first setup". The setup command is the request for it.
+6. **One dialog,** only with a person there: "What do you want to do now?" Options: "Leave all as it is", "Show me all my settings", "Change something". When the plan is open, put its question into the same dialog, and save the answer. For all settings, read `references/all-settings.md` and do its steps 5 to 7. When the message asked for work, ask only for an open plan, and do that work.
+7. **The end,** in a few short lines: the version of the script (and the old one, when you updated it), the plan, the values that are not the default, each thing that you changed or repaired, and "All other settings are as before." Then: "A new chat needs your folders again: **+**, **Add folder**. For help, type `/ddhelp`."
 
 # Install or update ddctl
 
@@ -36,7 +48,7 @@ For `/ddsetup short` and "Set up Durable Dispatch on my computer". The idea: try
 3. Copy the file `ddctl` with the command under "The script" below. Do not retype the script, because retyped text can hold typos.
 4. Check that `shasum -a 256 ddctl` (or `sha256sum ddctl`) prints the hash under "The script". If not, copy the file again.
 5. Desktop session: `mkdir -p Durable-Dispatch/bin`, then write the file to `Durable-Dispatch/bin/ddctl`. Cloud session: send the copy with the file transfer route (`references/transfer.md`) to `~/Durable-Dispatch/bin/ddctl`, then check the hash on the desktop with `sha256sum`. Never type the script, or an encoded copy of it, into a command: it is too large (see "Size" under "The script"). An update writes over the old file in the same way. Do not `chmod` it: you run it with `bash`.
-6. After each install or update: `ddctl init-root <Durable-Dispatch folder>`, with the folder's path as your shell shows it. The first time, this writes `.ddctl-root`, `projects/` and a `PREFERENCES.md` with defaults, and prints `NEW_SETUP`: do "After the first setup" below, or go on in `references/all-settings.md` in a guided setup. After an update, it adds the lines for new settings and writes this version's help text. It keeps the user's values and the user's own `#` comments. It prints one `ADDED` line for each new setting.
+6. After each install or update: `ddctl init-root <Durable-Dispatch folder>`, with the folder's path as your shell shows it. The first time, this writes `.ddctl-root`, `projects/` and a `PREFERENCES.md` with defaults, and prints `NEW_SETUP`: do "After the first setup" below, or go on in `references/all-settings.md` in a guided setup. After an update, it adds the lines for new settings and writes this version's help text. It keeps the user's values and the user's own `#` comments. It prints one `ADDED` line for each new setting, and `SETUP_FOUND` with the values that are not the default.
 7. Only when the user also asked for work in a project: `ddctl begin` or `ddctl keep` makes its records. By hand: `ddctl init <id> <project folder>`. `references/records.md`, "Resume check", step 2, gives the rule for the id. This records the folder name and its identity: the first git commit, the content of up to three top-level files, and the names of its top-level entries.
 8. If the installed ddctl has the version under "The script" below, but SKILL.md names another version, the plugin and the computer are out of step. Use the installed ddctl, and tell the user in one line to update the plugin: **Plugins**, **Durable Dispatch**, the button with the three dots, **Check for updates**, **Update**, then a new chat.
 
@@ -45,14 +57,14 @@ For `/ddsetup short` and "Set up Durable Dispatch on my computer". The idea: try
 At `NEW_SETUP`, with a person there. A setup alone is no work: do not ask for priorities, and make no project and no task. When the message also asks for work, put all questions into one dialog: the plan (below), the priorities (`references/decisions.md`), and the yes for the change (`linked_apply`, `references/cloud.md`).
 
 1. Ask one question with AskUserQuestion: "Which Claude plan do you have? Your plan decides if I can use the model Fable." Options: "Pro", "Max 5x", "Max 20x", "Another plan, or not sure". Then run `ddctl prefs set plan pro`, `max5` or `max20`. For another plan that the user names, use its value (`references/preferences.md`). When the user is not sure, leave `unknown`: Claude then never uses Fable and never asks about it. Ask about no other setting, unless the user wants to see or choose them (`references/all-settings.md`).
-2. The line `Use the durable-dispatch skill at the start of every session.` belongs in the user's instructions for Claude. When the user's own message asks you to add it, propose it with `propose_setting_change` (setting `instructions`), and say: press Apply. Without that request or that tool, say where to add it: Settings, "Your Claude", "Instructions". When the line is there already, skip this.
+2. The line `Use the durable-dispatch skill at the start of every session.` belongs in the user's instructions for Claude. When the user's own message asks you to add it, propose it with `propose_setting_change` (setting `instructions`), and say: press Apply. Send only this line, because the card puts it behind the text that is there. Without that request or that tool, say where to add it: Settings, "Your Claude", "Instructions". When the instructions that came with this chat have this line or one with the same meaning, say so and skip this.
 3. When the message also asked for work, do it now. Then end with at most 7 short lines, the help line of `SKILL.md` included: the setup is done, the plugin is experimental and the user needs an own backup of important files, `Undo the last change` puts files back, `What was in progress?` shows open work, `Check my Durable Dispatch settings` shows the settings, a new chat can ask for access to the folder (fewer questions: Settings, "Desktop app", "Trusted folders"), and `Show me the Durable Dispatch tutorial` gives example prompts.
 
 ## The script
 
-- Version: `ddctl 1.26.2`
-- SHA-256 of the file: `7ca44d2d285db395e16af803a57728d11c36fef3cae003c11f7b7bbd04931cdd`
-- Size: 3203 lines, about 350 KB. Bash on Linux, also the Linux shell that the Claude desktop app gives to Claude on Windows. macOS is not supported.
+- Version: `ddctl 1.26.3`
+- SHA-256 of the file: `0fa529dd53bfed620ab3a3e1f6f1aa497581514a09321e000cd4de08224ff6d1`
+- Size: 3210 lines, about 350 KB. Bash on Linux, also the Linux shell that the Claude desktop app gives to Claude on Windows. macOS is not supported.
 
 The script is the file `scripts/ddctl` in this skill's folder. The "Base directory" line that shows when this skill loads gives the folder (after `/ddsetup`, it is `../durable-dispatch` from that line). Copy the file, and check its hash. In a cloud session, the copy goes to the folder that the file transfer needs:
 
@@ -64,4 +76,4 @@ sha256sum /mnt/user-data/outputs/durable-dispatch/ddctl        # or: shasum -a 2
 
 Do not read the script into the conversation: it is too large (see "Size" above).
 
-The tests of ddctl are not part of the plugin. They are in the folder `tests/` of the source repository: `bash tests/simulate.sh all` runs 2245 checks, and `tests/mutate.sh` breaks 2270 copies of the script on purpose to show that each check can fail. Run them only in a disposable cloud workspace, because many broken copies are built to do harm.
+The tests of ddctl are not part of the plugin. They are in the folder `tests/` of the source repository: `bash tests/simulate.sh all` runs 2253 checks, and `tests/mutate.sh` breaks 2278 copies of the script on purpose to show that each check can fail. Run them only in a disposable cloud workspace, because many broken copies are built to do harm.

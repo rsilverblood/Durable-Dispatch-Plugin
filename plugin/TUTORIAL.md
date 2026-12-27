@@ -139,7 +139,7 @@ To prove a test, Claude breaks a copy of the file on purpose. The fault goes int
 
 ## 13. Your settings (low)
 
-- `/ddsetup` shows every setting with its options, and changes what you allow.
+- `/ddsetup` finds your setup, keeps your values, and shows every setting with its options when you want that. It changes what you allow.
 - `Check my Durable Dispatch settings.`
 - `Set my plan to max5.`
 - `Never use more than 3 agents at the same time.`
