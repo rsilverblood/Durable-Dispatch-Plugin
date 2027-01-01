@@ -1,7 +1,7 @@
 {
   "name": "durable-dispatch-autosave",
   "displayName": "Durable Dispatch Autosave",
-  "version": "2.3.3",
+  "version": "2.4.0",
   "description": "Experimental extra for Durable Dispatch. It saves each file by itself before Claude changes it with an edit tool, only in local sessions (Code tab, terminal). You need the plugin durable-dispatch and its folder first.",
   "author": {
     "name": "rsilverblood"

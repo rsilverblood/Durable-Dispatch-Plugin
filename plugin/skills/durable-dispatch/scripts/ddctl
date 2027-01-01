@@ -12,7 +12,7 @@
 #   - numbers read from files are checked before use, so file text never runs as code.
 # The functions stand in the order in which commands need them (order.py). bash reads the file from the top, so the most frequent commands run and end
 # before bash reads the rest: see "early exit". selfcheck.sh proves that no command ends before a function that it can reach.
-DDCTL_VERSION=1.26.3
+DDCTL_VERSION=1.27.0
 set -u
 export LC_ALL=C
 unset CDPATH
@@ -34,7 +34,7 @@ HOLDER=""; OROOT=""; FORCE=""; ASIS=""; REASON=""; ARGS=()
 PREFS_TXT=""; PREFS_LOADED=0; PREFS_WHY=""; PREFS_FIX=""
 TPUT=""   # set while team put makes the job for a request of a worker chat
 TURBO_FOR=""; TLEVEL=""; TUNTIL=0   # Turbo Mode of this chat (turbo_load)
-RETIRED="resume_ask_percent connector_edits exceed_max_workers mode_type worker_wait_seconds worker_wait_minutes agent_last_step_margin test_sessions"   # no settings since 1.15.0
+RETIRED="resume_ask_percent connector_edits exceed_max_workers mode_type worker_wait_seconds worker_wait_minutes agent_last_step_margin test_sessions team_max_chats"   # no settings since 1.15.0, and team_max_chats since 1.27.0
 TPAT=""; TPAT_SET=0
 PROT=""; PROT_SET=0
 # The list of superseded jobs is read once per project, before a loop over its jobs. On a slow
@@ -65,7 +65,9 @@ ALL_FILES=300; ALL_MB=30     # the most that "keep --all" saves in one restore p
 # projects/PID/team: TEAM (start, stop and end lines), BEAT (the last sign of life of the master), SEEN (the job events that the
 # master knows), and chats/NAME for each chat: speak.md (what it says), ack.md (what it has read), JOINED (J and L lines).
 # Kill switch: with no sign of life from the master for --silence minutes (10 when none is given), the team is stopped for all. Nobody takes over.
-TEAM_BEAT=60; TEAM_MSG=500; TEAM_LIMIT=16   # TEAM_LIMIT: the most worker chats of a team, fixed (the user, 2026-12-26). No setting and no click goes above it
+TEAM_BEAT=60; TEAM_MSG=500; TEAM_LIMIT=29; TEAM_ADVISE=27; AFREE=""
+# Three limits for the worker chats of a team (the user, 2027-01-02). Soft: max_workers, above it a click. Medium: team_advised_chats (TEAM_ADVISE, set by chat_cap), above it always a click,
+# and the dialog advises this number, so that two more chats stay free for the user. Hard: TEAM_LIMIT, no setting and no click goes above it, because Claude itself limits the chats of an account. 29 and the main chat ran in a test of the user on his computer. Up to 1.26.3, the hard limit was 16
 AUTO_ONCE=""
 
 # ---------- part 1: all that log, timer, step, task, claim, progress, wait, checkpoint, ticket, route can reach ----------
@@ -539,7 +541,7 @@ turbo_load(){ # Turbo Mode of the chat HOLDER: its higher limits stand before th
   while read -r a at who until lv x || [ -n "$a" ]; do [ "$who" = "$HOLDER" ] || continue; TLEVEL=""; o=""
     [ "$a" = on ] && is_num "$until" || continue; TLEVEL="$lv"; TUNTIL="$until"
     for k in $x; do v="${k#*=}"; k="${k%%=*}"; case "$k:$v" in worker_token_limit:none) ;; *) is_num "$v" && [ "$v" -ge 1 ] || continue;; esac   # a line that someone changed by hand never goes above the fixed limits
-      case "$k" in max_workers) [ "$v" -le 64 ];; team_max_chats) [ "$v" -le 16 ];; max_prompt_hours) [ "$v" -le 168 ];; worker_token_limit) ;; *) false;; esac || continue; o="$o$k: $v"$'\n'; done; done < "$ROOT/TURBO"
+      case "$k" in max_workers) [ "$v" -le 64 ];; turbo_chats) [ "$v" -le "$TEAM_LIMIT" ];; max_prompt_hours) [ "$v" -le 168 ];; worker_token_limit) ;; *) false;; esac || continue; o="$o$k: $v"$'\n'; done; done < "$ROOT/TURBO"
   [ -n "$TLEVEL" ] || return 0; now_set; [ "$TNOW" -lt "$TUNTIL" ] || { TLEVEL=""; return 0; }; PREFS_TXT="mode: fast"$'\n'"$o$PREFS_TXT"; }
 sig_pref(){ # sig_pref KEY DEFAULT -> PV: as pref, with no subshell
   local x; PV=""; [ "$PREFS_LOADED" = 1 ] || sig_prefs_load; [ "$TURBO_FOR" = "$HOLDER" ] || turbo_load
@@ -548,6 +550,9 @@ sig_pref(){ # sig_pref KEY DEFAULT -> PV: as pref, with no subshell
     PV="${PV#"${PV%%[![:space:]]*}"}"; PV="${PV%"${PV##*[![:space:]]}"}";; esac
   [ -n "$PV" ] || PV="$2"; }
 sig_cap(){ sig_pref "$1" "$2"; if is_num "$PV" && [ "$PV" -ge "$3" ] && [ "$PV" -le "$4" ]; then CAP="$PV"; else CAP="$2"; fi; }   # sig_cap KEY DEFAULT LO HI -> CAP: as cap_of, with no note
+chat_cap(){ # -> CMW: max_workers. TEAM_ADVISE: team_advised_chats, and AFREE: what stays free with it. CC: the most worker chats of a team with no click: max_workers, at most TEAM_ADVISE, or the number that the user took with Turbo Mode
+  sig_cap team_advised_chats 27 1 "$TEAM_LIMIT"; TEAM_ADVISE="$CAP"; AFREE="$((TEAM_LIMIT - TEAM_ADVISE)) more chats stay free"; [ $((TEAM_LIMIT - TEAM_ADVISE)) != 1 ] || AFREE="1 more chat stays free"
+  sig_cap max_workers 4 0 64; CMW="$CAP"; CC="$CAP"; [ "$CC" -le "$TEAM_ADVISE" ] || CC="$TEAM_ADVISE"; [ -z "$TLEVEL" ] || { sig_cap turbo_chats 0 1 "$TEAM_LIMIT"; [ "$CAP" = 0 ] || CC="$CAP"; }; }
 sig_ckmin(){ sig_pref checkpoint_minutes 5; lc_set "$PV"; CKMIN="$LCV"; [ "$CKMIN" = off ] && return 0   # -> CKMIN: 1 to 1440, or off
   if is_num "$CKMIN" && [ "$CKMIN" -ge 1 ] && [ "$CKMIN" -le 1440 ]; then :; else CKMIN=5; fi; }
 lease_scan(){ # lease_scan LEASEFILE HOLDER: one read of the lease log with no process start.
@@ -999,7 +1004,7 @@ case " $* " in *" --boot "*) BA=(); BF=""; while [ $# -gt 0 ]; do case "$1" in
 # early exit 1: bash reads no further for these commands
 case "$CMD" in log|timer|step|task|claim|progress|wait|checkpoint|ticket|route) run_cmd "$@"; exit;; esac
 case "$CMD" in help|-h|--help) cat <<'HELP'
-ddctl 1.26.3: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
+ddctl 1.27.0: helper for the durable-dispatch skills. Run it with: bash PATH/Durable-Dispatch/bin/ddctl
 Exit codes: 0 done, 1 rejected, 2 refused or bad input, 3 wrong project folder, 4 held by
 another session, 5 conflict, 6 drift, 7 a time limit is reached (timer). While a lease is valid, only its holder can change the
 task or job: add --holder H (the name from "task start" or "claim") to the commands marked +H.
@@ -1240,23 +1245,26 @@ Maximum workers
 What it does: your limit for parallel workers in one chat session. Each chat session has this limit for itself: the workers
   of other chat sessions do not count. The worker numbers of the modes obey the same rule. When a mode wants more
   workers than this number, this number wins.
-Unit: workers (a whole number from 0 to 64). 0 means no parallel workers.
+  It is also your limit for the worker chats of a team. The main chat, in which you ask for the team, does not count. When you
+  ask for more, Claude shows you a dialog, and it starts nothing until you click. For a very large team, see team_advised_chats.
+Unit: workers (a whole number from 0 to 64). 0 means no parallel workers, and a click for each team.
 Default: 4. Example: max_workers: 6
-@team_max_chats 4 int:1:16 enforced
-Maximum worker chats of a team
-What it does: your limit for the worker chats that a team has at the same time. The main chat, in which you ask for the team,
-  does not count. When you ask for more, Claude shows you a dialog, and it starts nothing until you click. The plugin has a
-  fixed limit of 16 worker chats: no setting and no click goes above it.
-Unit: chats (a whole number from 1 to 16).
-Default: 4. Example: team_max_chats: 6
-@team_default_chats auto intauto:1:16 enforced
+@team_advised_chats 27 int:1:29 enforced
+Advised maximum of worker chats
+What it does: above this number of worker chats, a dialog comes for each team, also when max_workers is higher. It recommends this
+  number, and you can still choose more. Turbo Mode stops at this number, too. With 27, two more chats stay free for your other
+  work. The fixed limit is 29 worker chats (30 with the main chat). It is no setting, because Claude itself limits the chats that
+  run at the same time. Your account can have a lower limit. Then some chats do not start, and the others do their work.
+Unit: chats (a whole number from 1 to 29). 29 means that only max_workers counts.
+Default: 27. Example: team_advised_chats: 20
+@team_default_chats auto intauto:1:29 enforced
 Default number of worker chats of a team
 What it does: the number of worker chats that a team gets when you ask for a team and name no number.
 Options:
   auto: the plugin works it out from the plan: which parts need others first, which parts touch the same file, and how long
     each part takes. It takes the lowest number that comes within 10% of the best time.
-  1 to 16: at most this many, and never more than auto gives.
-  It never goes above team_max_chats.
+  1 to 29: at most this many, and never more than auto gives.
+  It never goes above max_workers or team_advised_chats.
 Default: auto. Example: team_default_chats: 3
 @team_verify_plan auto enum:true|false|auto enforced
 Verify the plan of a team
@@ -1514,7 +1522,7 @@ function out(s){ if (mode == "render") print s; last = s }
 function sep(){ if (last != "") out("") }
 function problem(i, L,   k, v, m) { k = keyof(L)
   if (k == "") return "UNREAD line " i ": ddctl cannot read this line. A setting starts with its name at the left edge, and a comment starts with #"
-  if (!(k in typ) && index(" resume_ask_percent connector_edits exceed_max_workers mode_type worker_wait_seconds worker_wait_minutes agent_last_step_margin test_sessions ", " " k " ")) return "RETIRED line " i ": " k " is no setting since ddctl 1.15.0, and ddctl does not read it. Run ddctl init-root to take the line out"
+  if (!(k in typ) && index(" resume_ask_percent connector_edits exceed_max_workers mode_type worker_wait_seconds worker_wait_minutes agent_last_step_margin test_sessions team_max_chats ", " " k " ")) return "RETIRED line " i ": " k " is no setting since ddctl " (k == "team_max_chats" ? "1.27.0 (max_workers counts for the worker chats of a team too)" : "1.15.0") ", and ddctl does not read it. Run ddctl init-root to take the line out"
   if (!(k in typ)) return "UNKNOWN line " i ": ddctl has no setting named " k ". Check the spelling"
   if (first[k] != i) return "TWICE line " i ": " k " is also on line " first[k] ". The first line counts, so this line has no effect"
   v = valof(L); m = chk(typ[k], v)
@@ -2099,7 +2107,7 @@ team_plan(){ # team_plan PID -> PLAN (the lines of the map), PJ (jobs to do), PC
     if [ -e "$j/PAUSED" ] || { [ -e "$j/MANIFEST.txt" ] && sealed "$1" "$n"; }; then PX=$((PX+1)); continue; fi
     field_set "$j/TICKET.md" "Depends on: "; s="$FIELD"; field_set "$j/TICKET.md" "Scope: "; s="${s//|/ }|${FIELD//|/ }"; field_set "$j/TICKET.md" "Estimate: "; t="$t$n|$s|${FIELD%% *}"$'\n'; done
   team_needs "$1"; PH="$(printf '%s%s' "$t" "$NEEDS" | $H256)"; PH="${PH:0:8}"
-  PLAN="$(printf '%s' "$t" | awk -F'|' '
+  PLAN="$(printf '%s' "$t" | awk -F'|' -v LIM="$TEAM_LIMIT" '
     function hit(a,b){ return a==b || index(a "/", b "/")==1 || index(b "/", a "/")==1 }
     # sim(N): the plan with N chats, in seconds. A free chat takes the ready job with the longest way to the end. A job waits for its prerequisites and for a
     # job with the same file. The main chat checks and applies the jobs one after the other (AP seconds each). PK is the most jobs that ran at the same time.
@@ -2119,7 +2127,7 @@ team_plan(){ # team_plan PID -> PLAN (the lines of the map), PJ (jobs to do), PC
         for(x=1;x<=a && f=="";x++) for(y=1;y<=b;y++){ s1=A[x]; s2=B[y]; sub(/\/$/,"",s1); sub(/\/$/,"",s2); if(s1!="" && s1!="-" && s2!="" && s2!="-" && hit(s1,s2)){ f=(length(s1)>length(s2))?s1:s2; break } }
         if(f!=""){ C[i,++cn[i]]=k; C[k,++cn[k]]=i; sh++; if(sh<=10) SH=SH "SHARED " J[i] " and " J[k] " can run at the same time, and both name " f "\n" } }
       AP=30; ST=180; for(v=mx;v>=1;v--) for(i=1;i<=n;i++) if(w[i]==v){ pr[i]=E[i]+AP; for(k=1;k<=n;k++) if((k,i) in dep && pr[k]+E[i]+AP>pr[i]) pr[i]=pr[k]+E[i]+AP }
-      if(n){ sim(n); wd=PK }; al+=n*AP; m=(n<16)?n:16; for(v=1;v<=m;v++){ T[v]=ST+sim(v); if(v==1 || T[v]<bt) bt=T[v] } for(v=1;v<=m;v++) if(T[v]<=bt*1.1){ bn=v; break }
+      if(n){ sim(n); wd=PK }; al+=n*AP; m=(n<LIM)?n:LIM; for(v=1;v<=m;v++){ T[v]=ST+sim(v); if(v==1 || T[v]<bt) bt=T[v] } for(v=1;v<=m;v++) if(T[v]<=bt*1.1){ bn=v; break }
       l=""; for(v=1;v<=m;v++) l=l (v>1?",":"") mn(T[v]); printf "%d %d %d %d %d %d %d %s\n", n, mx, wd, sh, bn, mn(al), (al<=T[bn]*1.1), (l==""?"-":l); printf "MAP: %d jobs to do, up to %d at the same time, %d steps after each other\n", n, wd, mx
       for(v=1;v<=mx;v++) printf "STEP %d (%d at the same time):%s\n", v, q[v], L[v]; printf "%s", SH
       if(n){ printf "TIME (estimates): one chat alone about %d min. A team, with 3 min to start the chats:", mn(al); for(v=1;v<=m && v<=bn+2;v++) printf "%s %d %s %d min", (v>1?",":""), v, (v>1?"chats":"chat"), mn(T[v]); print ""
@@ -2133,32 +2141,40 @@ team_map(){ # team_map PID: prints the map of the plan
   [ "$PJ" = 0 ] || printf '%s\n' "$PLAN"; [ "$PX" = 0 ] || echo "NOT IN THE MAP: $PX jobs that are sealed or paused, so no chat can take them"; [ "$NN" -gt 0 ] || { echo "NEED: nothing on record. For each thing that a part needs: ddctl team $1 need \"WHAT\" --known \"WHERE\" | --job JOB | --assumed \"WHAT\" | --ask"; return 0; }
   while IFS='|' read -r n k w l; do case "$k" in known) echo "NEED $n $l: known, $w";; job) echo "NEED $n $l: the job $w finds it out";; assumed) echo "NEED $n $l: only assumed, $w";; ask) echo "NEED $n $l: only the user can answer. Ask before the start";; none) echo "NEED none: $w";; esac; done <<< "$NEEDS"; }
 team_begin(){ # team_begin PID TEAMDIR CHATS VERIFY JUDGE WHY CODE MINUTES -> TSIZE, or it stops with a question for the user
-  # Three things need a click of the user: more chats than team_max_chats, a way to verify that differs from team_verify_plan, and the plan itself. The first call
+  # Three things need a click of the user: more chats than max_workers (or than TEAM_ADVISE), a way to verify that differs from team_verify_plan, and the plan itself. The first call
   # starts nothing, and it prints the questions and a code. The code counts one time, for this chat and these answers, for 30 minutes, and not in the first 3 seconds.
-  local pid="$1" d="$2" n="$3" v="$4" jd="$5" why="$6" code="$7" mx set key="" k q=0 no="" r="" more=""
+  local pid="$1" d="$2" n="$3" v="$4" jd="$5" why="$6" code="$7" mx set key="" k q=0 no="" r="" more="" big="" adv="" ask="" w at who x y
   team_plan "$pid"; [ "$PJ" -gt 0 ] || die "there is no open job. First write one ticket for each part (--depends, --scope), then look at ddctl team $pid map"
   [ "$NN" -gt 0 ] || die "nobody looked at what the parts need. Look in this chat, in the files and in the finished jobs, and record each need: ddctl team $pid need \"WHAT\" --known \"WHERE\" | --job JOB | --assumed \"WHAT\" | --ask, or need none \"WHY\""
   [ "$NASK" = 0 ] || die "only the user can answer some needs ($NASK). Ask first, then record the answer: ddctl team $pid need N --known \"the user said ...\""
-  sig_cap team_max_chats 4 1 "$TEAM_LIMIT"; mx="$CAP"
-  if [ -z "$n" ]; then sig_cap team_default_chats "$mx" 1 "$TEAM_LIMIT"; n="$CAP"; [ "$n" -le "$mx" ] || n="$mx"; team_mins "$n"; k="$MINS"   # no number from the user: only as many chats as make the work faster
-    if [ "$n" -gt "$BN" ]; then n="$BN"; elif [ "$n" -lt "$BN" ]; then team_mins "$BN"; echo "NOTE: $BN chats would take about $MINS min, and $n chats about $k min. Your settings allow $n (team_max_chats, team_default_chats)"; fi
-  else [ "$n" -le "$TEAM_LIMIT" ] || die "$n worker chats is above $TEAM_LIMIT, the fixed limit of the plugin. No setting and no click changes that. Tell the user, and start nothing before the user names another number"
-    [ "$n" -le "$mx" ] || key="chats=$n"; team_mins "$BN"; k="$MINS"; team_mins "$n"; [ "$n" -le "$BN" ] || { more=" $BN chats are enough: about $k min, and $n chats about $MINS min."; r="$r$more"; }; fi
+  chat_cap; mx="$CC"
+  if [ -z "$n" ]; then x="$mx"; [ "$x" -ge 1 ] || x=4; sig_cap team_default_chats "$x" 1 "$TEAM_LIMIT"; n="$CAP"; [ "$n" -le "$x" ] || n="$x"; team_mins "$n"; k="$MINS"   # no number from the user: only as many chats as make the work faster
+    if [ "$n" -gt "$BN" ]; then n="$BN"; elif [ "$n" -lt "$BN" ]; then team_mins "$BN"; y="Your settings allow $n (max_workers, team_default_chats)"; [ "$mx" -ge 1 ] || y="max_workers is 0, so you must click first"; [ "$n" != "$TEAM_ADVISE" ] || [ "$CMW" -le "$TEAM_ADVISE" ] || y="With no number from you, the plugin stays at $n (team_advised_chats), so that $AFREE"; x="$n"
+      while [ "$n" -gt 1 ]; do team_mins "$((n - 1))"; [ $((MINS * 10)) -le $((k * 11)) ] || break; n=$((n - 1)); done; team_mins "$BN"
+      echo "NOTE: $BN chats would take about $MINS min, and $x chats about $k min. $y$( [ "$n" = "$x" ] || echo ". $n chats start, because $x save less than 10%")"; fi
+  else [ "$n" -le "$TEAM_LIMIT" ] || die "$n worker chats is above $TEAM_LIMIT, the fixed limit of the plugin. No setting and no click changes that, because Claude itself limits the chats that run at the same time. Tell the user, and start nothing before the user names another number"
+    team_mins "$BN"; k="$MINS"; team_mins "$n"; [ "$n" -le "$BN" ] || { more=" $BN chats are enough: about $k min, and $n chats about $MINS min."; r="$r$more"; }; ask="You asked for $n worker chats."; fi
+  [ "$n" -le "$mx" ] || { key="chats=$n"; ask="${ask:-You asked for a team of chats.}"; if [ "$mx" = 0 ]; then ask="$ask Your max_workers is 0."; elif [ "$CMW" -le "$TEAM_ADVISE" ] || [ -n "$TLEVEL" ]; then ask="$ask Your maximum is $mx ($( [ -n "$TLEVEL" ] && echo "Turbo Mode" || echo max_workers))."; fi; }
   team_mins "$n"; [ "$BZ" = 0 ] || r="$r A team is not faster here: one chat alone needs about $BA min, and the team about $MINS min."
   sig_pref team_verify_plan auto; lc_set "$PV"; case "$LCV" in true|false|auto) set="$LCV";; *) set=auto;; esac; [ -n "$v" ] || v="$set"; [ "$v" = "$set" ] || key="$key${key:+,}verify=$v"
   if [ "$v" = auto ]; then [ -n "$jd" ] || die "team_verify_plan is auto: judge if the user must look at the plan, and say why: --judge go \"WHY\" or --judge ask \"WHY\""; [ "$jd" = go ] || r="$r $why"; fi
   [ "$PS" = 0 ] || r="$r Jobs that can run at the same time name the same file ($PS pairs)."; [ "$NASS" = 0 ] || r="$r Some needs are only assumed ($NASS)."
   if [ "$v" = true ] || { [ "$v" = auto ] && [ -n "$r" ]; }; then key="$key${key:+,}plan=$PH"; fi; TSIZE="$n"
-  [ -n "$key" ] || { [ -z "$r" ] || echo "NOTE:$r"; [ -z "$jd" ] || append_line "$(PD "$pid")/LOG.md" "$(stamp) TEAM_JUDGED $jd: $why"; return 0; }
-  if [ -n "$code" ]; then click_ok "$d/CONFIRM" "$key" "$code" "there is no open question with this code for this start (the plan, the number or the way to verify changed, or 30 minutes passed). Run team start with no --confirmed, and show the dialog that it names"; append_line "$(PD "$pid")/LOG.md" "$(stamp) TEAM_CONFIRMED $key, on a click of the user, by $HOLDER"; return 0; fi
+  [ "$n" -le 16 ] || big=" With the main chat, these are $((n + 1)) chats. Your account has a limit for chats that run at the same time, so your other chats can be refused until the team ends."
+  [ "$n" -le "$TEAM_ADVISE" ] || { big="$big The advised maximum is $TEAM_ADVISE worker chats (team_advised_chats): then $AFREE for your other work."; adv="\"Start $TEAM_ADVISE chats (recommended)\", "; }
+  [ -n "$key" ] || { [ -z "$r" ] || echo "NOTE:$r"; [ -z "$big" ] || echo "NOTE:$big Tell the user."; [ -z "$jd" ] || append_line "$(PD "$pid")/LOG.md" "$(stamp) TEAM_JUDGED $jd: $why"; return 0; }
+  if [ -n "$code" ]; then x="$key"   # a dialog for more than TEAM_ADVISE chats also offers TEAM_ADVISE chats: the same click counts for that number
+    if [ "$n" = "$TEAM_ADVISE" ]; then last_line "$d/CONFIRM"; read -r w at who w k <<< "$LAST"; y="${key#chats=$n}"; y="${y#,}"; k="${k:-}"; w="${k#chats=}"; w="${w%%,*}"
+      if [ "$k" != "${k#chats=}" ] && is_num "$w" && [ "$w" -gt "$n" ]; then w="${k#chats=$w}"; [ -n "$y" ] && [ "${w#,}" != "$y" ] || x="$k"; fi; fi
+    click_ok "$d/CONFIRM" "$x" "$code" "there is no open question with this code for this start (the plan, the number or the way to verify changed, or 30 minutes passed). Run team start with no --confirmed, and show the dialog that it names"; append_line "$(PD "$pid")/LOG.md" "$(stamp) TEAM_CONFIRMED $key, on a click of the user, by $HOLDER"; return 0; fi
   mkd "$d"; click_ask "$d/CONFIRM" "$key"; k="$CLICK"
   echo "TEAM_CONFIRM: nothing was started. The user must click first."
   echo "Show one dialog now (AskUserQuestion) with each question below, and do nothing else before the click."
-  case ",$key" in *,chats=*) q=$((q+1)); echo "QUESTION $q: \"You asked for $n worker chats. Your maximum is $mx (team_max_chats). Start all $n?$more Each new chat uses about 56,000 tokens before its first step.\" Options: \"Start $n chats\", \"Start $mx chats\", \"Start no team\"";; esac
+  case ",$key" in *,chats=*) q=$((q+1)); echo "QUESTION $q: \"$ask Start $n chats?$more Each new chat uses about 56,000 tokens before its first step.$big\" Options: \"Start $n chats\", $adv$( [ "$mx" = 0 ] || { [ -n "$adv" ] && [ "$mx" = "$TEAM_ADVISE" ]; } || echo "\"Start $mx chats\", ")\"Start no team\"";; esac
   case ",$key" in *,verify=*) q=$((q+1)); case "$v" in true) no="show the plan and wait for your click";; false) no="start with no look at the plan";; *) no="let Claude judge if you must look at the plan";; esac
     echo "QUESTION $q: \"Your setting team_verify_plan is $set. You asked for another way this time: $no. Do that for this team?\" Options: \"Yes, for this team\", \"No, keep my setting\", \"Start no team\"";; esac
   case ",$key" in *,plan=*) q=$((q+1)); echo "QUESTION $q: \"Start this plan? $PJ jobs, $n worker chats, $8 minutes at most. Estimate: about $MINS min, and one chat alone about $BA min. Up to $PW jobs run at the same time, in $PC steps.${r:+ Please check:$r}\" Options: \"Start\", \"Change the plan\", \"Start no team\". Before the dialog, show the map in plain words (ddctl team $pid map)";; esac
-  echo "Only a click on the first option of each question counts as yes. Then run the same command again with --confirmed $k. With another answer, change the command or stop. A closed dialog, no answer or no person: start no team."
+  echo "Only a click on the first option of each question counts as yes. Then run the same command again with --confirmed $k.${adv:+ A click on \"Start $TEAM_ADVISE chats (recommended)\" is also a yes: run it with --chats $TEAM_ADVISE and the same code.} With another answer, change the command or stop. A closed dialog, no answer or no person: start no team."
   exit 2; }
 cmd_files(){ # files PID: which chat has which files now
   valid_pid "${1:-}"; [ -d "$ROOT/projects/$1" ] || die "unknown project $1"; busy_load "$1"; local i x; [ "${#BJ[@]}" -gt 0 ] || { echo "NO_FILES_HELD: no job of project $1 has files now"; return 0; }
@@ -2174,11 +2190,11 @@ cmd_turbo(){ # turbo PID show | on 2x|4x|full --asked "THE WORDS OF THE USER" [-
     case "$asked" in *[![:space:]]*) ;; *) die "only the user starts Turbo Mode. Give the words of the user with --asked \"...\". Do not offer it";; esac
     [ "$(task_get "$ROOT/projects/$pid/TASK" status)" = active ] || die "the task of $pid is not active: start or take it first. Turbo ends with the task"; h="$(lease_holder "$lf")" || die "the task has no valid lease: take it first"; [ "$h" = "$HOLDER" ] || held "the task" "$h" "$lf"; fi
   # Your own limits: from the settings file, with no turbo
-  sig_prefs_load; TURBO_FOR="$HOLDER"; sig_cap max_workers 4 0 64; W="$CAP"; sig_cap team_max_chats 4 1 "$TEAM_LIMIT"; C="$CAP"; run_hours; R="$RHMAX"; sig_pref worker_token_limit 500000; K="$PV"; [ "$K" = none ] || { is_num "$K" && [ "${#K}" -le 9 ] && [ "$K" -ge 1000 ]; } || K=500000
+  sig_prefs_load; TURBO_FOR="$HOLDER"; chat_cap; W="$CMW"; C="$CC"; run_hours; R="$RHMAX"; sig_pref worker_token_limit 500000; K="$PV"; [ "$K" = none ] || { is_num "$K" && [ "${#K}" -le 9 ] && [ "$K" -ge 1000 ]; } || K=500000
   sig_pref mode eco; lc_set "$PV"; case "$LCV" in eco) o=0;; normal) o=4;; *) o=8;; esac; [ "$o" -le "$W" ] || o="$W"; sig_pref enable_user_prompt_to_override_max_prompt_hours on; lc_set "$PV"; ov="$LCV"; sig_pref fable ask; [ "$PV" != ask ] || { sig_pref plan unknown; case "$PV" in max|max5|max20|ultra|team-premium|enterprise-premium) fb=1;; esac; }
   mem="$(sed -n 's/^MemTotal: *\([0-9][0-9]*\) kB$/\1/p' /proc/meminfo 2>/dev/null)"; is_num "$mem" && [ "$mem" -le 4300000 ] && cap=32   # the app runs at most 64 agents at once in one chat, or 32 on a machine with 4 GB of memory or less (code.claude.com/docs/en/sub-agents, 2026-12-26)
-  turbo_row(){ case "$1" in full) w="$cap"; c="$TEAM_LIMIT"; k=none; h=168;; *) f="${1%x}"; w=$((W * f)); [ "$W" -ge 1 ] || w="$f"; c=$((C * f)); h=$((R * f)); if [ "$K" = none ]; then k=none; else k=$((K * f)); fi;; esac
-    [ "$w" -le "$cap" ] || w="$cap"; [ "$w" -ge "$W" ] || w="$W"; [ "$c" -le "$TEAM_LIMIT" ] || c="$TEAM_LIMIT"; [ "$h" -le 168 ] || h=168; [ "$ov" = on ] || h="$R"; }
+  turbo_row(){ case "$1" in full) w="$cap"; c="$TEAM_LIMIT"; k=none; h=168;; *) f="${1%x}"; w=$((W * f)); [ "$W" -ge 1 ] || w="$f"; c=$((C * f)); [ "$C" -ge 1 ] || c="$f"; h=$((R * f)); if [ "$K" = none ]; then k=none; else k=$((K * f)); fi;; esac
+    [ "$w" -le "$cap" ] || w="$cap"; [ "$w" -ge "$W" ] || w="$W"; [ "$c" -le "$TEAM_ADVISE" ] || c="$TEAM_ADVISE"; [ "$h" -le 168 ] || h=168; [ "$ov" = on ] || h="$R"; }
   turbo_say(){ if [ "$k" = none ]; then f="no token limit"; else f="$k tokens"; fi; echo "$w agents, $f, $c worker chats, $h hours$( [ "$1" != full ] || [ -z "$fb" ] || echo ", and the model Fable with no question")"; }
   g=""; team_plan "$pid"; n="$(getconf _NPROCESSORS_ONLN 2>/dev/null)"; is_num "$n" || n=1; tokens_state "$HOLDER"; TURBO_FOR="$HOLDER"
   if [ "$PJ" -gt 0 ]; then if [ "$PW" -gt "$o" ] && [ "$BZ" = 0 ]; then g="up to $PW jobs can run at the same time, and your settings start $o agents"; elif [ "$BA" -gt $((R * 60)) ]; then g="the plan needs about $BA minutes, and your limit is $R hours"; fi; fi
@@ -2192,11 +2208,11 @@ cmd_turbo(){ # turbo PID show | on 2x|4x|full --asked "THE WORDS OF THE USER" [-
   [ -z "$oh" ] || { [ "$oh" -le 168 ] || die "--hours is at most 168"; [ "$oh" -le "$R" ] || [ "$ov" = on ] || die "$oh hours is above max_prompt_hours ($R), and enable_user_prompt_to_override_max_prompt_hours is not on"; h="$oh"; }; [ -z "$ok" ] || { [ "$ok" = none ] || [ "$ok" -ge 1000 ] || die "--tokens is 1000 or more, or none"; k="$ok"; }
   if [ -z "$code" ]; then click_ask "$ROOT/TURBO.ASK" "turbo $pid"; echo "TURBO_CONFIRM: nothing was started. The user must click first."
     sig_pref plan unknown; case "$PV" in pro|team-standard|enterprise-standard) x=" On your plan ($PV), many agents can use up the usage window long before the work ends.";; unknown) x=" Many agents use up the usage window of your plan faster.";; *) x=" Many agents use up the usage window of your plan ($PV) faster.";; esac
-    echo "Show one dialog now (AskUserQuestion) and do nothing else before the click. QUESTION: \"Turbo Mode: how far may I go above your limits for this work? Your limits: $l. Gain: ${g:-none that I can see}.$x Backups, undo and all file checks stay on.\""
+    echo "Show one dialog now (AskUserQuestion) and do nothing else before the click. QUESTION: \"Turbo Mode: how far may I go above your limits for this work? Your limits: $l. Gain: ${g:-none that I can see}.$x The levels stop at $TEAM_ADVISE worker chats (team_advised_chats), so that $AFREE for your other work. For more, type the number ($TEAM_LIMIT at most). Backups, undo and all file checks stay on.\""
     for x in 2x 4x full; do y="$x"; turbo_row "$x"; [ "$y" != full ] || y="Full Turbo"; echo "OPTION: \"$y\" ($(turbo_say "$x"))"; done; echo "OPTION: \"Stay at my limits\""
-    echo "Then run turbo $pid on with the level of the click, the same --asked, and --confirmed $CLICK. For numbers that the user types: --workers, --chats, --tokens, --hours. A closed dialog, no answer or no person: start no Turbo."; exit 2; fi
+    echo "Then run turbo $pid on with the level of the click, the same --asked, and --confirmed $CLICK. For numbers that the user types: --workers, --chats ($TEAM_LIMIT at most), --tokens, --hours. A closed dialog, no answer or no person: start no Turbo."; exit 2; fi
   click_ok "$ROOT/TURBO.ASK" "turbo $pid" "$code" "there is no open question with this code (30 minutes passed, or it was used). Run turbo on with no --confirmed, and show the dialog that it names"
-  now_set; append_line "$ROOT/TURBO" "on $TNOW $HOLDER $((TNOW + h * 3600)) $lv max_workers=$w team_max_chats=$c worker_token_limit=$k max_prompt_hours=$h"; append_line "$ROOT/projects/$pid/LOG.md" "$(stamp) TURBO_ON $lv by $HOLDER, on a click of the user: $(turbo_say "$lv"). The user asked: $asked"
+  now_set; append_line "$ROOT/TURBO" "on $TNOW $HOLDER $((TNOW + h * 3600)) $lv max_workers=$w turbo_chats=$c worker_token_limit=$k max_prompt_hours=$h"; append_line "$ROOT/projects/$pid/LOG.md" "$(stamp) TURBO_ON $lv by $HOLDER, on a click of the user: $(turbo_say "$lv"). The user asked: $asked"
   if run_read "$pid" && [ "$RST" != ended ] && [ "$RHR" -lt "$h" ]; then run_put "$pid" $((TNOW + h * 3600)) active "$h" prompt "$RK"; fi
   echo "TURBO ON $lv for $HOLDER until $(fmt_epoch $((TNOW + h * 3600))): $(turbo_say "$lv")"
   [ "$PJ" = 0 ] || echo "USE: $( [ "$PW" -le "$w" ] && echo "$PW" || echo "$w") agents at most: the plan has no more jobs at the same time. Start one only for a job that is ready"; }
@@ -2272,12 +2288,19 @@ cmd_fault(){ # fault PID|- add PROJECT_DIR|- FILE --from "TEXT" --to "TEXT" | --
     *) die "usage: ddctl fault PID|- add | done | show | merge (ddctl help)";; esac; }
 team_out(){ # team_out PID CHAT -> TOUT: why the main chat dismissed this chat, or empty
   TOUT=""; joined_set "$1" "$2"; [ "$JOW" = D ] && [ "$JOT" -ge "$TSTART" ] || return 1; TOUT="$JOX"; }
+short_min(){ SMIN=5; [ "$1" -le 10 ] || SMIN=10; }   # short_min CHATS -> SMIN: the minutes that the chats of a team get for their start. The app takes at most 10 new scheduled tasks in one minute, so a large team needs more time
+team_short(){ # team_short PID: one line for the main chat when some chats of the team did not start, for example at the limit of the account (the user, 2027-01-02). The same number comes one time. 1: no such line
+  local pid="$1" d="$ROOT/projects/$1/team" x h n=0 i=0 last="" m; short_min "$TCHATS"; [ $((TNOW - TSTART)) -ge $((SMIN * 60)) ] || return 1
+  for x in "$d"/chats/*/JOINED; do [ -f "$x" ] || continue; h="${x%/JOINED}"; h="${h##*/}"; [ "$h" != "$TMASTER" ] || continue; if team_in "$pid" "$h"; then i=$((i+1)); fi; [ "$JON" = 0 ] || n=$((n+1)); done
+  [ "$n" -lt "$TCHATS" ] || return 1; [ ! -f "$d/SHORT" ] || last="$(<"$d/SHORT")"; [ "$last" != "$TSTART $n" ] || return 1; team_plan "$pid"; [ "$PJ" -gt 0 ] || return 1
+  printf '%s\n' "$TSTART $n" | atomic_write "$d/SHORT" || return 1; if [ "$i" -gt 0 ]; then team_mins "$i"; m="With the $i that are in the team now, the open jobs need about $MINS min"; else m="With no other chat, you need about $BA min for the open jobs"; fi
+  echo "TEAM_SHORT: $n of $TCHATS worker chats started in $(((TNOW - TSTART) / 60)) minutes. The others did not join: the app refused them (the account has a limit for chats that run at the same time), or they wait for a permission. No job is lost: a free chat takes each ready job. $m. Now tell the user both numbers, look at the map again, give the work that you planned for a missing chat to the chats that are there, and take jobs yourself. Try a missing chat again one time at most, after another chat of the account ended"; }
 team_size(){ # team_size PID: one line for the main chat when the team is too large or too small for the rest of the plan (the user, 2026-12-26). The same line comes one time
   local pid="$1" d="$ROOT/projects/$1/team" x h n=0 b=0 idle="" u i who=" " l="" last=""; for x in "$d"/chats/*/; do x="${x%/}"; h="${x##*/}"; [ "$h" != "$TMASTER" ] && team_in "$pid" "$h" || continue; n=$((n+1)); who="$who$h "; done
   for x in "$ROOT/projects/$pid"/jobs/*/LEASE; do [ -f "$x" ] && lease_held "$x" || continue; x="${x%/LEASE}"; [ ! -f "$x/MANIFEST.txt" ] || continue; h="$LRH"; while :; do case "$who" in *" $h "*) case " $l " in *" $h "*) ;; *) l="$l $h"; b=$((b+1));; esac; break;; esac; case "$h" in *.*) h="${h%.*}";; *) break;; esac; done; done
   for h in $who; do case " $l " in *" $h "*) ;; *) idle="$idle $h";; esac; done; team_plan "$pid"; u="$PW"; [ "$BZ" = 0 ] || u="$b"; [ "$PJ" -gt 0 ] || u=0; [ "$u" -ge "$b" ] || u="$b"; l=""
   if [ "$n" -gt "$u" ]; then i=$((n - u)); set -- $idle; [ $# -ge "$i" ] || i=$#; [ "$i" -eq 0 ] || { while [ $# -gt "$i" ]; do shift; done; l="TEAM_SIZE: $n chats are in the team, and the rest of the plan can use $u at the same time, so $i are too many: $*. Give them other work first: a ticket for the next part, or for a new wish of the user, and they claim it by themselves. Close only a chat that you have no work for, because an idle chat only uses tokens: ddctl team $pid dismiss CHAT \"WHY\" --holder $TMASTER"; }
-  elif [ "$BZ" = 0 ] && [ "$BN" -gt "$n" ] && [ "$n" -lt "$TCHATS" ] && [ $((TNOW - TSTART)) -ge 600 ]; then i="$BN"; [ "$i" -le "$TCHATS" ] || i="$TCHATS"; l="TEAM_SIZE: $n chats are in the team, and the rest of the plan can use $i: $((i - n)) more. Start one only when its work is worth about 56,000 tokens for the start"; fi
+  elif [ "$BZ" = 0 ] && [ "$BN" -gt "$n" ] && [ "$n" -lt "$TCHATS" ] && [ $((TNOW - TSTART)) -ge 600 ]; then i="$BN"; [ "$i" -le "$TCHATS" ] || i="$TCHATS"; l="TEAM_SIZE: $n chats are in the team, and the rest of the plan can use $i: $((i - n)) more. Start one only when its work is worth about 56,000 tokens for the start. When the app refuses it, go on with $n"; fi
   [ -n "$l" ] || return 0; [ ! -f "$d/SIZE" ] || last="$(<"$d/SIZE")"; [ "$l" != "$last" ] || return 0; printf '%s\n' "$l" | atomic_write "$d/SIZE" || return 0; printf '%s\n' "$l"; }
 team_files(){ # team_files PID CHAT_FOLDER get PROJECT_DIR FILE... | put FILE TARGET "WHY"
   # Only the main chat reads and writes the project folder (the user, 2026-12-26). A worker chat gets copies through get, and sends a request with put. A request is a sealed job:
@@ -2320,7 +2343,7 @@ cmd_team(){ # team PID need|map|start|join|leave|say|inbox|ack|wait|stop|end|sho
       ! { run_read "$pid" && [ "$RK" = continuous ] && [ "$RST" = active ]; } || die "a continuous run is on. Its hourly task would start a stopped master again, and that breaks the kill switch. End the run first, or work with no team"
       run_hours; mins="${mins:-$((RHMAX * 60))}"; [ "$mins" -le $((RHMAX * 60)) ] || die "$mins minutes is above max_prompt_hours ($RHMAX)"; [ "$sil" -ge 3 ] && [ "$sil" -le 10 ] || die "--silence is 3 to 10 minutes"; team_begin "$pid" "$d" "$chats" "$verify" "$judge" "$why" "$code" "$mins"; chats="$TSIZE"; starts="${starts:-$((chats * 4))}"; now_set; mkd "$c/$HOLDER"
       printf '%s\n' "$TNOW" | atomic_write "$d/BEAT" || die "write refused"; append_line "$d/TEAM" "start $TNOW $HOLDER minutes=$mins chats=$chats starts=$starts silence=$sil"
-      append_line "$pd/LOG.md" "$(stamp) TEAM_STARTED by $HOLDER: $mins minutes, $chats chats, $starts starts. The user asked: $asked"; echo "TEAM STARTED master=$HOLDER minutes=$mins chats=$chats starts=$starts silence=$sil. Do not end your turn while the team is live. Run ddctl team $pid wait again and again: it is your sign of life, and $sil minutes without one stop the team";;
+      short_min "$chats"; append_line "$pd/LOG.md" "$(stamp) TEAM_STARTED by $HOLDER: $mins minutes, $chats chats, $starts starts. The user asked: $asked"; echo "TEAM STARTED master=$HOLDER minutes=$mins chats=$chats starts=$starts silence=$sil. Do not end your turn while the team is live. Run ddctl team $pid wait again and again: it is your sign of life, and $sil minutes without one stop the team. Some chats can fail to start when the account is at its limit: after $SMIN minutes, wait tells you, and then the others take their work$( [ "$chats" -le 10 ] || echo ". The app takes at most 10 new scheduled tasks in one minute: create 10, wait one minute, then create the next 10")";;
     join) [ "$TST" = live ] || die "project $pid has no live team${TWHY:+ ($TWHY)}. Only the user starts one"; [ "$HOLDER" != "$TMASTER" ] || die "the master is in its team already"
       ! team_in "$pid" "$HOLDER" || { echo "TEAM JOINED already: $HOLDER"; return 0; }; n=0; w=0
       for x in "$c"/*/JOINED; do [ -f "$x" ] || continue; h="${x%/JOINED}"; if team_in "$pid" "${h##*/}"; then n=$((n+1)); fi; w=$((w + JON)); done
@@ -2347,7 +2370,7 @@ cmd_team(){ # team PID need|map|start|join|leave|say|inbox|ack|wait|stop|end|sho
         if [ $((n % 2)) -eq 0 ]; then team_jobs "$pid" "$role"; [ -z "$JOBEV" ] || { printf '%s' "$JOBEV"; break; }; fi; n=$((n+1))
         w=$((secs - (SECONDS - t0))); [ "$w" -gt 0 ] || { x="${JOBSUB:+. Sealed jobs wait for you:$JOBSUB}"; [ "$role" = chat ] || x="$x. Run wait again now: the master does not end its turn while the team is live"; echo "NOTHING_NEW$x"; break; }; [ "$w" -le 5 ] || w=5; sleep "$w"; done
       [ "$TST" != ended ] || echo "TEAM_ENDED: $TWHY. The work of the team is done: end your turn"
-      [ "$role" = chat ] || [ "$TST" != live ] || team_size "$pid"
+      [ "$role" = chat ] || [ "$TST" != live ] || team_short "$pid" || team_size "$pid"
       if [ "$TST" = live ]; then w=$(((TSTART + TMIN * 60 - TNOW + 59) / 60)); [ "$w" -gt 5 ] || echo "TIME_LEFT: the team stops by itself in $w minutes. Start nothing that takes longer, and seal or yield what you have"; fi
       [ "$role" = master ] || { team_note "$pid"; return $?; }
       if h="$(lease_holder "$pd/TASK.LEASE")" && [ "$h" = "$HOLDER" ] && [ $(( $(lease_until "$pd/TASK.LEASE") - $(now) )) -lt 600 ]; then lease_claim "$pd/TASK.LEASE" "$HOLDER" 30 >/dev/null || :; fi
@@ -2462,8 +2485,8 @@ prefs_notes(){ # settings that ddctl can read but that work against each other. 
   [ "$idle" -le "$run" ] || echo "NOTE agent_max_idle_timeout ($idle s) is longer than agent_max_running_timeout ($run s): the running limit stops an agent first, so the idle limit has no effect"
   if [ "$(pref real_world_results off)" = off ] && [ "$(pref results_reading measure)" != never ] && ls "$ROOT"/real-world-results/*.md >/dev/null 2>&1; then
     echo "NOTE real_world_results is off, so no new entry is recorded. results_reading still lets chats read the old entries"; fi
-  local tm td; sig_cap team_max_chats 4 1 16; tm="$CAP"; sig_cap team_default_chats 0 1 16; td="$CAP"
-  [ "$td" -le "$tm" ] || echo "NOTE team_default_chats ($td) is above team_max_chats ($tm): a team with no number gets $tm worker chats"
+  local td; chat_cap; sig_cap team_default_chats 0 1 "$TEAM_LIMIT"; td="$CAP"
+  [ "$CMW" = 0 ] || [ "$td" -le "$CC" ] || echo "NOTE team_default_chats ($td) is above $( [ "$CMW" -le "$TEAM_ADVISE" ] && echo max_workers || echo team_advised_chats) ($CC): a team with no number gets $CC worker chats"
   return 0
 }
 prefs_lock(){
@@ -2555,14 +2578,15 @@ cmd_init_root(){
     if [ "$(pref protected x)" = ".env* *.pem *.key id_rsa* id_ed25519*" ]; then   # the old default, never changed by the user
       awk -v new="$(pref_defaults | grep '^protected:')" '/^protected:/{print new; next} {print}' "$f" | atomic_write "$f" || die "write refused"
       echo "CHANGED protected: the old default list is now the longer default list"; fi
-    local rk rv   # settings that ddctl 1.15.0 took out: the line goes, with a record. test_sessions: only "on" keeps the number of test_sessions_max
+    local rk rv rs   # settings that ddctl 1.15.0 or 1.27.0 took out: the line goes, with a record. test_sessions: only "on" keeps the number of test_sessions_max
     for rk in $RETIRED; do grep -q "^$rk:" "$f" || continue; rv="$(sed -n "s/^$rk:[[:space:]]*//p" "$f" | head -n 1 | sed 's/[[:space:]]*#.*$//; s/[[:space:]]*$//')"
       if [ "$rk" = test_sessions ] && [ "$(lc "$rv")" != on ]; then
         if grep -q '^test_sessions_max:' "$f"; then awk '/^test_sessions_max:/ { if (!d) { print "test_sessions_max: 0"; d = 1 } next } { print }' "$f" | atomic_write "$f" || die "write refused"
         else printf 'test_sessions_max: 0\n' >> "$f"; fi
         echo "CHANGED test_sessions_max: 0 (off), because test_sessions was $(flat "$rv")"; append_line "$ROOT/PREFERENCES-LOG.md" "$(stamp) SET test_sessions_max: 0, because test_sessions was $(flat "$rv") (update to ddctl $DDCTL_VERSION)"; fi
       awk -v k="$rk:" 'index($0, k) != 1' "$f" | atomic_write "$f" || die "write refused"
-      echo "REMOVED $rk (was: $(flat "$rv")): no setting since ddctl 1.15.0"; append_line "$ROOT/PREFERENCES-LOG.md" "$(stamp) REMOVED $rk (was: $(flat "$rv")): no setting since ddctl 1.15.0"
+      rs="no setting since ddctl 1.15.0"; [ "$rk" != team_max_chats ] || rs="no setting since ddctl 1.27.0. Now max_workers is the limit for the worker chats of a team too"
+      echo "REMOVED $rk (was: $(flat "$rv")): $rs"; append_line "$ROOT/PREFERENCES-LOG.md" "$(stamp) REMOVED $rk (was: $(flat "$rv")): $rs"
     done; PREFS_LOADED=0
     for k in $(pref_defaults | sed 's/:.*//'); do grep -q "^$k:" "$f" || echo "ADDED $k"; done
     new="$(prefs_render "$f")"

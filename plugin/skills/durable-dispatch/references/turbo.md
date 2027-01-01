@@ -14,6 +14,6 @@ Turbo raises the limits of one chat for one piece of work: agents at the same ti
 4. Heavy commands (builds, tests) on the computer: at most one for each processor core (`THIS COMPUTER` in `ddctl turbo <id> show`).
 5. `ddctl turbo <id> off --holder <holder>` when the parallel part is done, also when the task goes on.
 
-**Full Turbo** is the most that the app, the plan and the computer carry: 64 agents (32 with 4 GB of memory or less), 16 worker chats, no token limit, 168 hours. When the app refuses more agents, wait until one ends. When the usage window of the plan ends, save and stop: Turbo cannot raise it.
+**Full Turbo** is the most that the app, the plan and the computer carry: 64 agents (32 with 4 GB of memory or less), 27 worker chats, no token limit, 168 hours. The levels stop at `team_advised_chats` (27), so that two more chats stay free. Only the user goes above it, to 29 at most: he types the number (`--chats`). When the app refuses more agents or chats, wait until one ends. When the usage window of the plan ends, save and stop: Turbo cannot raise it.
 
 **What Turbo never switches off:** backups and undo, seals and file checks, no file for two editors, the record of deliberate faults, the rules for tests, the questions before a delete and other steps that nobody can undo.

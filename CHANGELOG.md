@@ -2,6 +2,15 @@
 
 The versions are those of the plugin. The helper script `ddctl` has its own version. It is in brackets where it differs from the version of the plugin. The dates are UTC. Some entries name note files in `dev/`. Those files are not in this repository.
 
+## 2.4.0 (2027-01-02, ddctl 1.27.0): up to 29 worker chats in a team, with three limits
+
+- **A team can have up to 29 worker chats, which is 30 with the main chat.** Before, the fixed limit was 16. The author ran 29 worker chats and the main chat at the same time on one computer. Your account can have a lower limit for chats that run at the same time.
+- **Your own limit is `max_workers`** (4 when you change nothing). It counts for the agents of one chat and for the worker chats of a team. When you ask for a larger team, a dialog asks you first.
+- **The advised maximum is a setting, too: `team_advised_chats`** (27 when you change nothing), so that two more chats stay free for your other work. Above it, the dialog comes each time, and you decide. Turbo Mode also stops there: only you go higher, when you type the number. The limit of 29 is no setting, because Claude itself limits the chats that run at the same time.
+- **Some chats do not start?** This happens when your account is at its limit. After 5 minutes (10 minutes in a team of more than 10), the main chat hears how many chats are there. It tells you, and it shares the work of the missing chats among the others. No job is lost.
+- **`team_max_chats` is gone,** because `max_workers` does its work. The update takes the line out of your settings file and writes the old value into `PREFERENCES-LOG.md`. All your other values stay.
+- When you name no number, a team starts no chats that save less than 10% of the time. Before, this rule did not count when your own limit was below the best number.
+
 ## 2.3.3 (2026-12-28, ddctl 1.26.3): the setup finds a setup that is there already
 
 - **Corrected:** `/ddsetup` on a computer with a finished setup asked for the plan and the state of the computer again, as if nothing was there. Found by a second person in the real Claude app. Now Claude looks at the folder first, says that a setup is there, keeps all values, and asks nothing twice.

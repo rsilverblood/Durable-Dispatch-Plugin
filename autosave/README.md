@@ -1,6 +1,6 @@
 # Durable Dispatch Autosave
 
-Version 2.3.3. An extra for the plugin [Durable Dispatch](https://github.com/rsilverblood/Durable-Dispatch-Plugin). It is a hook: a small script that Claude Code runs before each edit. It saves the file first, so that "Undo the last change" can bring it back, also when Claude forgot to save it.
+Version 2.4.0. An extra for the plugin [Durable Dispatch](https://github.com/rsilverblood/Durable-Dispatch-Plugin). It is a hook: a small script that Claude Code runs before each edit. It saves the file first, so that "Undo the last change" can bring it back, also when Claude forgot to save it.
 
 > **Experimental.** The tests use invented files on Linux, Windows and macOS (test machines of GitHub, with the real Claude Code). No person uses it for daily work yet, as far as the author knows. No warranty: see `NOTICE.md`.
 

@@ -69,7 +69,7 @@ Claude can change many files in one minute. That is good, until a change was wro
 
 **What it uses of your plan:** little for small work. A question needs no records, and a small edit needs only one short call. The defaults fit the $20 Pro plan.
 
-Version 2.3.3. The author tested it on one Windows computer, and one other person has used it so far.
+Version 2.4.0. The author tested it on one Windows computer, and one other person has used it so far.
 
 ## Install
 
@@ -123,7 +123,7 @@ The [user guide](plugin/GUIDE.md#limits-that-you-must-know) has the full list.
 <summary><b>Large projects and code: long runs, teams of chats, Turbo Mode, honest tests</b></summary>
 
 - **Long runs.** You can say "run this for 3 days". An hourly scheduled task finds work that stopped and continues it, until the work is done or the time is over.
-- **Several chats, one master.** One chat leads a team of other chats. Claude maps what waits for what, and opens only as many chats as make the work faster. When the main chat stops, the others stop too, mostly in 10 to 13 minutes. Only the main chat starts other chats, so their number cannot grow by itself. A team uses more tokens than one chat, so a dialog asks you before it goes above your limits. Teams are new, and all tests used invented projects.
+- **Several chats, one master.** One chat leads a team of other chats. Claude maps what waits for what, and opens only as many chats as make the work faster. Your account can have a limit for chats that run at the same time. When some chats do not start because of it, the main chat tells you, and the others do their work. When the main chat stops, the others stop too, mostly in 10 to 13 minutes. Only the main chat starts other chats, so their number cannot grow by itself. A team uses more tokens than one chat, so a dialog asks you before it goes above your limits. Teams are new, and all tests used invented projects.
 - **Turbo Mode.** Claude shows how far it can go above your limits: 2x, 4x or full. You pick, and it ends with the work. It starts only when more agents make the work faster.
 - **Selective memory.** You can connect two chats. Then each one knows what the other one does, and both share the facts that you choose. The global memory of Claude can stay off.
 - **Honest tests.** The plugin refuses a job that deletes a test file without your yes. When Claude breaks something on purpose to check a test, the fault goes into a spreadsheet first, and only into a copy.
@@ -139,10 +139,11 @@ The file `Durable-Dispatch/PREFERENCES.md` holds 35 settings, each with its help
 | Setting | Default | What it does |
 |---|---|---|
 | `mode` | eco | eco: no parallel workers. normal: up to 4. fast: up to 8. auto: Claude picks |
+| `max_workers` | 4 | The most agents of one chat, and the most worker chats of a team. Above it, a dialog asks you first |
+| `team_advised_chats` | 27 | The advised maximum for the worker chats of a team, so that two more chats stay free. Above it, the dialog comes each time. The fixed limit is 29 |
 | `max_prompt_hours` | 4 | The longest time that the work of one prompt runs |
 | `worker_token_limit` | 500000 | Claude asks before the workers of one chat use more tokens |
 | `linked_apply` | ask | Claude asks before a cloud chat changes your project files |
-| `team_max_chats` | 4 | The most worker chats of a team. The fixed limit is 16 |
 | `ask_priorities` | true | Claude asks at the start of a chat what matters most to you |
 | `real_world_results` | off | Keeps a local record of when the plugin helped or missed |
 
@@ -193,7 +194,7 @@ In Claude Code (2.1.275 or later), this line installs the plugin:
 <details>
 <summary><b>How it is built and tested</b></summary>
 
-The plugin is one skill with reference files, two short commands (`/ddhelp` and `/ddsetup`), and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. The test suite has 2,253 checks. For 2,251 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. Another test damages settings and records on purpose (`fuzz.sh`). The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
+The plugin is one skill with reference files, two short commands (`/ddhelp` and `/ddsetup`), and one bash script, `ddctl`, that does the exact file work and refuses unsafe steps. The test suite has 2,303 checks. For 2,301 of them, a script that is broken on purpose proves that the check can fail. The other two are random runs. Another test damages settings and records on purpose (`fuzz.sh`). The tests are in [tests](tests). Run `mutate.sh` only in a Linux workspace that you can throw away: its broken copies of the script can delete files.
 
 </details>
 

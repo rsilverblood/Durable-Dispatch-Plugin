@@ -23,7 +23,7 @@ These skills name tools and limits of the Claude app. The app can change them. T
 - `SendUserMessage`: a message to the user that does not end the turn. The user can answer while the turn runs, and the answer comes with the next tool result (seen on 2026-12-26).
 - `Agent`: starts a subagent. Its `model` takes a family name (`haiku`, `sonnet`, `opus` or `fable`), and its `effort` takes `low`, `medium`, `high`, `xhigh` or `max`. An `effort` needs the word of the user or of a skill.
 - `TaskList` and `TaskGet`: the task list of the chat, and one task of it.
-- `create_trigger`, `list_triggers`, `update_trigger` and `delete_trigger` (name prefix `mcp__claude-code-remote__`): the scheduled tasks of the user's account. Each firing starts a new session. With `requires_local_device` true, the runs use the computer. A delete of a scheduled task also deletes the chats that it started, and it cannot be undone.
+- `create_trigger`, `list_triggers`, `update_trigger` and `delete_trigger` (name prefix `mcp__claude-code-remote__`): the scheduled tasks of the user's account. At most 10 new ones in one minute: for more, create 10, wait one minute, then create the next 10. Each firing starts a new session. With `requires_local_device` true, the runs use the computer. A delete of a scheduled task also deletes the chats that it started, and it cannot be undone.
 - `SendMessage`: reaches only the agents of this session, not another chat. It continues a helper that finished, with its context.
 - `rename_conversation` (name prefix `mcp__claude_ai__`): sets the title of this chat only, and only when the user asks for it. Outside auto mode, the user gets a card for it. No tool renames another chat.
 - `send_later`: a message into this chat at a later time, at least 1 minute ahead. The chat then continues.
@@ -33,6 +33,7 @@ These skills name tools and limits of the Claude app. The app can change them. T
 - A `device_bash` call stops after 120 s, or after up to 180 s with `timeout_ms`. With `timeout 150 <command>`, exit 124 means that the command did not finish.
 - When a `device_bash` call ends, the computer stops each process that the call started. `nohup`, `setsid`, `disown` and `tmux` do not help.
 - A cloud workspace can restart at any time. A restart loses its files and installs.
+- An account has a limit for chats, tasks and sessions that run at the same time. At that limit, a new chat and a scheduled chat do not start, and the cloud workspace of a running chat can also refuse to start (seen on 2027-01-02). Then go on in `device_bash`, and try again after another chat ended. 29 worker chats and the main chat ran together on one computer. An account can have a lower limit.
 - The app can refuse a chain of ddctl commands in one call. Then run them one at a time.
 - `CLAUDE_CODE_SESSION_ID` is set in the shell of the cloud workspace, not in `device_bash`.
 - A file just written in the workspace can need a few seconds before `device_commit_files` can read it. A transfer can report success and still write an older copy: check the hash on the computer.
